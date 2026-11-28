@@ -1072,17 +1072,45 @@ def plot_directional_transects(
     )
     return fig
 
+def _thin_forest_history(
+    history: Sequence[ForestSnapshot],
+    year_step: int,
+) -> list[ForestSnapshot]:
+    """Keep every `year_step`-th year (counted from the first snapshot) plus the final snapshot."""
+
+    first_year = history[0].year
+    thinned = [
+        snapshot for snapshot in history
+        if (snapshot.year - first_year) % year_step == 0
+    ]
+
+    if thinned[-1] is not history[-1]:
+        thinned.append(history[-1])
+
+    return thinned
+
+
 def plot_forest_animation(
     history: Sequence[ForestSnapshot],
     rows: int,
     cols: int,
     cell_size: float,
     species_names: Sequence[str],
+    year_step: int = 1,
 ) -> go.Figure:
-    """Animate the spatial development of a forest."""
+    """Animate the spatial development of a forest.
+
+    Only every `year_step`-th year is drawn as a frame (the final year is always kept), which
+    keeps long simulations light to render and send to the browser.
+    """
 
     if not history:
         raise ValueError("Forest history cannot be empty.")
+
+    if not (isinstance(year_step, int) and not isinstance(year_step, bool) and year_step >= 1):
+        raise ValueError("'year_step' must be a positive integer.")
+
+    history = _thin_forest_history(history, year_step)
 
     frames = [
         go.Frame(

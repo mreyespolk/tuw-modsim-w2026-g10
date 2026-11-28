@@ -391,7 +391,7 @@ def render_forest_simulation_tab(
         rows = st.number_input(
             "Grid rows",
             min_value=5,
-            max_value=50,
+            max_value=250,
             value=20,
             step=5,
             key="forest_rows",
@@ -400,7 +400,7 @@ def render_forest_simulation_tab(
         cols = st.number_input(
             "Grid columns",
             min_value=5,
-            max_value=50,
+            max_value=250,
             value=20,
             step=5,
             key="forest_cols",
@@ -515,6 +515,16 @@ def render_forest_simulation_tab(
         f"{100 * final.population / (result['rows'] * result['cols']):.1f}%",
     )
 
+    year_step = st.number_input(
+        "Animation step (years per frame)",
+        min_value=1,
+        max_value=50,
+        value=1,
+        step=1,
+        key="forest_year_step",
+        help="Show every N-th year in the animation. The final year is always shown.",
+    )
+
     st.plotly_chart(
         vpl.plot_forest_animation(
             history=history,
@@ -522,6 +532,7 @@ def render_forest_simulation_tab(
             cols=result["cols"],
             cell_size=result["cell_size"],
             species_names=species_names,
+            year_step=int(year_step),
         ),
         width="stretch",
         key="forest_animation",

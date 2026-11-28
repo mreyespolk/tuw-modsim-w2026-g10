@@ -267,6 +267,44 @@ def test_forest_population_plot():
     np.testing.assert_array_equal(fig.data[-1].y, [1, 0])
 
 
+@pytest.mark.parametrize(
+    ("num_years", "year_step", "expected"),
+    [
+        (10, 1, [str(y) for y in range(11)]),
+        (10, 5, ["0", "5", "10"]),
+        (10, 4, ["0", "4", "8", "10"]),  # final year always kept
+        (3, 50, ["0", "3"]),
+    ],
+)
+def test_forest_animation_year_step(num_years, year_step, expected):
+    history = [ForestSnapshot(year=y, trees=()) for y in range(num_years + 1)]
+
+    fig = vpl.plot_forest_animation(
+        history=history,
+        rows=10,
+        cols=10,
+        cell_size=5.0,
+        species_names=["Ahorn"],
+        year_step=year_step,
+    )
+
+    assert [frame.name for frame in fig.frames] == expected
+    assert [step.label for step in fig.layout.sliders[0].steps] == expected
+
+
+@pytest.mark.parametrize("year_step", [0, -1, 1.5, True])
+def test_forest_animation_rejects_invalid_year_step(year_step):
+    with pytest.raises(ValueError, match="year_step"):
+        vpl.plot_forest_animation(
+            history=[ForestSnapshot(year=0, trees=())],
+            rows=10,
+            cols=10,
+            cell_size=5.0,
+            species_names=["Ahorn"],
+            year_step=year_step,
+        )
+
+
 def test_forest_animation_rejects_empty_history():
     with pytest.raises(ValueError, match="history"):
         vpl.plot_forest_animation(

@@ -336,9 +336,87 @@ def test_forest_animation_marker_size_reflects_height():
         species_names=["Ahorn"],
     )
 
-    sizes = fig.data[0].marker.size
+    # One trace per height layer (0, 2, 5), each holding one tree.
+    sizes = [trace.marker.size[0] for trace in fig.data]
 
     assert 0 < sizes[0] < sizes[1] < sizes[2]
+
+
+def test_forest_animation_fixed_marker_size():
+    history = [
+        ForestSnapshot(
+            year=0,
+            trees=(
+                TreeSnapshot("Ahorn", 0, 0, 2.5, 2.5),
+                TreeSnapshot("Ahorn", 60, 5, 12.5, 12.5),
+            ),
+        )
+    ]
+
+    fig = vpl.plot_forest_animation(
+        history=history,
+        rows=10,
+        cols=10,
+        cell_size=5.0,
+        species_names=["Ahorn"],
+        size_by_height=False,
+    )
+
+    assert {trace.marker.size for trace in fig.data} == {vpl.FOREST_FIXED_MARKER_SIZE}
+    for frame in fig.frames:
+        assert {trace.marker.size for trace in frame.data} == {vpl.FOREST_FIXED_MARKER_SIZE}
+
+
+def test_forest_animation_draws_taller_trees_last():
+    # Tall Ahorn listed first in species order, short Pappel last: height must decide the order.
+    history = [
+        ForestSnapshot(
+            year=0,
+            trees=(
+                TreeSnapshot("Ahorn", 60, 5, 2.5, 2.5),
+                TreeSnapshot("Pappel", 5, 1, 7.5, 7.5),
+            ),
+        )
+    ]
+
+    fig = vpl.plot_forest_animation(
+        history=history,
+        rows=10,
+        cols=10,
+        cell_size=5.0,
+        species_names=["Ahorn", "Pappel"],
+    )
+
+    drawn = [
+        (trace.name, int(row[1]))
+        for trace in fig.data
+        if trace.customdata is not None
+        for row in trace.customdata
+    ]
+
+    assert drawn == [("Pappel", 1), ("Ahorn", 5)]
+
+
+def test_forest_animation_one_legend_entry_per_species():
+    history = [
+        ForestSnapshot(year=0, trees=(TreeSnapshot("Ahorn", 60, 5, 2.5, 2.5),)),
+        ForestSnapshot(year=1, trees=(TreeSnapshot("Ahorn", 5, 1, 2.5, 2.5),)),
+    ]
+
+    fig = vpl.plot_forest_animation(
+        history=history,
+        rows=10,
+        cols=10,
+        cell_size=5.0,
+        species_names=["Ahorn", "Buche"],
+    )
+
+    legend_entries = [trace.name for trace in fig.data if trace.showlegend]
+    assert legend_entries == ["Ahorn", "Buche"]
+    assert all(trace.legendgroup == trace.name for trace in fig.data)
+    # Layers (1, 5) × 2 species, identical across frames.
+    assert len(fig.data) == 4
+    assert all(len(frame.data) == 4 for frame in fig.frames)
 
 
 # endregion

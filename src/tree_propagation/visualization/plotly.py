@@ -10,7 +10,7 @@ from plotly.subplots import make_subplots
 
 from tree_propagation.dispersal import compute_mean_dispersal_distance
 from tree_propagation.environment import EnvironmentState
-from tree_propagation.models import SeedShadowMetrics, SeedShadowResult
+from tree_propagation.models import ForestSnapshot, SeedShadowMetrics, SeedShadowResult, TreeSnapshot
 from tree_propagation.species_config import SPECIES_TRAIT_LABELS, SpeciesConfig
 from tree_propagation.types import DispersalType
 from tree_propagation.visualization.common import (
@@ -25,7 +25,6 @@ from tree_propagation.visualization.common import (
     exponential_pdf,
 )
 from tree_propagation.wind_config import DEFAULT_WIND_ROSE, WindRose
-from tree_propagation.models import ForestSnapshot
 
 SPECIES_COLORS: dict[str, str] = {
     "Ahorn": "#2E86AB",
@@ -447,52 +446,86 @@ def _add_mean_vline(fig: go.Figure, mean: float, label: str, **subplot: int) -> 
         **subplot,  # type: ignore[arg-type]
     )
 
+FOREST_FIXED_MARKER_SIZE = 7
+
+
+def _forest_height_layers(history: Sequence[ForestSnapshot]) -> list[int]:
+    """Height classes present anywhere in the history, ascending (``[0]`` if there are no trees).
+
+    Every frame of an animation must hold the same traces, so the layers are fixed for the whole history.
+    """
+    heights = {tree.height_class for snapshot in history for tree in snapshot.trees}
+    return sorted(heights) or [0]
+
+
 def _forest_traces(
     snapshot: ForestSnapshot,
     species_names: Sequence[str],
+    height_layers: Sequence[int],
+    size_by_height: bool = True,
 ) -> list[go.Scatter]:
-    """Create one scatter trace per species."""
+    """Create one scatter trace per (height class, species), ordered from lowest to tallest.
+
+    Plotly draws later traces on top, so taller trees cover shorter ones regardless of species.
+    Traces of one species share a legend group; only its lowest layer shows a legend entry.
+    """
 
     traces = []
 
-    for species in species_names:
-        trees = [
-            tree for tree in snapshot.trees
-            if tree.species == species
-        ]
+    for layer_index, height_class in enumerate(height_layers):
+        for species in species_names:
+            trees = [
+                tree for tree in snapshot.trees
+                if tree.species == species and tree.height_class == height_class
+            ]
 
-        traces.append(
-            go.Scatter(
-                x=[tree.x for tree in trees],
-                y=[tree.y for tree in trees],
-                mode="markers",
-                name=species,
-                marker=dict(
-                    color=SPECIES_COLORS.get(
-                        species, "#888888"
-                    ),
-                    size=[
-                        4 + 2 * tree.height_class
-                        for tree in trees
-                    ],
-                    opacity=0.85,
-                ),
-                customdata=[
-                    [tree.age, tree.height_class]
-                    for tree in trees
-                ],
-                hovertemplate=(
-                    f"<b>{species}</b><br>"
-                    "Age: %{customdata[0]} years<br>"
-                    "Height class: %{customdata[1]}<br>"
-                    "X: %{x:.1f} m<br>"
-                    "Y: %{y:.1f} m"
-                    "<extra></extra>"
-                ),
+            traces.append(
+                _forest_layer_trace(
+                    trees=trees,
+                    species=species,
+                    show_legend=layer_index == 0,
+                    size_by_height=size_by_height,
+                )
             )
-        )
 
     return traces
+
+
+def _forest_layer_trace(
+    trees: Sequence[TreeSnapshot],
+    species: str,
+    show_legend: bool,
+    size_by_height: bool,
+) -> go.Scatter:
+    """Scatter trace for the trees of one species within one height layer."""
+
+    return go.Scatter(
+        x=[tree.x for tree in trees],
+        y=[tree.y for tree in trees],
+        mode="markers",
+        name=species,
+        legendgroup=species,
+        showlegend=show_legend,
+        marker=dict(
+            color=SPECIES_COLORS.get(species, "#888888"),
+            size=(
+                [4 + 2 * tree.height_class for tree in trees]
+                if size_by_height
+                else FOREST_FIXED_MARKER_SIZE
+            ),
+            opacity=0.85,
+            line=dict(width=0.5, color="white"),
+        ),
+        customdata=[[tree.age, tree.height_class] for tree in trees],
+        hovertemplate=(
+            f"<b>{species}</b><br>"
+            "Age: %{customdata[0]} years<br>"
+            "Height class: %{customdata[1]}<br>"
+            "X: %{x:.1f} m<br>"
+            "Y: %{y:.1f} m"
+            "<extra></extra>"
+        ),
+    )
 
 
 def plot_simulated_seed_shadow_and_distance_histogram(
@@ -1097,11 +1130,15 @@ def plot_forest_animation(
     cell_size: float,
     species_names: Sequence[str],
     year_step: int = 1,
+    size_by_height: bool = True,
 ) -> go.Figure:
     """Animate the spatial development of a forest.
 
     Only every `year_step`-th year is drawn as a frame (the final year is always kept), which
     keeps long simulations light to render and send to the browser.
+
+    Taller trees are drawn on top of shorter ones. With `size_by_height=False` every tree gets the
+    same marker size, so large crowns do not hide their neighbours.
     """
 
     if not history:
@@ -1111,12 +1148,16 @@ def plot_forest_animation(
         raise ValueError("'year_step' must be a positive integer.")
 
     history = _thin_forest_history(history, year_step)
+    height_layers = _forest_height_layers(history)
+
+    def traces_for(snapshot: ForestSnapshot) -> list[go.Scatter]:
+        return _forest_traces(snapshot, species_names, height_layers, size_by_height)
 
     frames = [
         go.Frame(
             name=str(snapshot.year),
-            data=_forest_traces(snapshot, species_names),
-            traces=list(range(len(species_names))),
+            data=traces_for(snapshot),
+            traces=list(range(len(height_layers) * len(species_names))),
             layout=go.Layout(
                 title_text=(
                     f"Year {snapshot.year} | "
@@ -1128,7 +1169,7 @@ def plot_forest_animation(
     ]
 
     fig = go.Figure(
-        data=_forest_traces(history[0], species_names),
+        data=traces_for(history[0]),
         frames=frames,
     )
 

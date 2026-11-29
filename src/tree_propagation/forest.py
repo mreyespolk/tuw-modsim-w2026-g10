@@ -139,6 +139,11 @@ class ForestGrid:
 
         return tuple(self._trees.values())
 
+    def tree_cells(self) -> tuple[tuple[Cell, TreeAgent], ...]:
+        """Return a snapshot of ``(cell, tree)`` pairs, in the same order as `trees()`."""
+
+        return tuple(self._trees.items())
+
     """ === Moore Neighbourhood and Shade Methods === """
     def neighbours(self, cell: Cell) -> tuple[Cell, ...]:
         """Return valid cells in the Moore neighbourhood."""
@@ -178,6 +183,37 @@ class ForestGrid:
                 taller_neighbours += 1
 
         return taller_neighbours / len(MOORE_OFFSETS)
+
+    def height_grid(self) -> np.ndarray:
+        """Integer ``(rows, cols)`` array of height classes, ``-1`` for empty cells."""
+
+        heights = np.full((self.rows, self.cols), -1, dtype=np.int64)
+
+        for (row, col), tree in self._trees.items():
+            heights[row, col] = tree.height_class
+
+        return heights
+
+    def shade_grid(self) -> np.ndarray:
+        """Vectorised `calculate_shade` for every cell: float ``(rows, cols)`` array of S ∈ [0, 1].
+
+        S is the fraction of the 8 Moore neighbours holding a tree taller than the cell's own tree.
+        An empty cell compares against height 0, so every neighbour with k ≥ 1 counts. Neighbours
+        outside the grid count as empty; the denominator is always 8.
+        """
+
+        heights = self.height_grid()
+        own_height = np.maximum(heights, 0)
+
+        # Pad with empty cells (-1), which are never taller than anything.
+        padded = np.pad(heights, 1, constant_values=-1)
+        taller = np.zeros((self.rows, self.cols), dtype=np.int64)
+
+        for dr, dc in MOORE_OFFSETS:
+            neighbour = padded[1 + dr: 1 + dr + self.rows, 1 + dc: 1 + dc + self.cols]
+            taller += neighbour > own_height
+
+        return taller / len(MOORE_OFFSETS)
     """ =================================== """
 
     @classmethod

@@ -167,13 +167,8 @@ def establish_seeds(
 
     cell_ids = rows[candidate] * forest.cols + cols[candidate]
 
-    # Phase 1b: shade once per distinct candidate cell, then establishment probability per seed.
-    unique_cells, inverse = np.unique(cell_ids, return_inverse=True)
-    unique_shade = np.array([
-        forest.calculate_shade(divmod(int(cell_id), forest.cols))
-        for cell_id in unique_cells
-    ])
-    shade = unique_shade[inverse]
+    # Phase 1b: shade S of each candidate cell (from the whole-grid shade), then probability per seed.
+    shade = forest.shade_grid()[rows[candidate], cols[candidate]]
 
     shade_tolerance = np.array(
         [config.shade_tolerance for config in seeds.species_configs]

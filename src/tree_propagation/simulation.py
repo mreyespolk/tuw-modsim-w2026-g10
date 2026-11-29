@@ -168,31 +168,20 @@ class ForestSimulation:
     def _apply_mortality(self) -> int:
         """Evaluate mortality simultaneously and remove dead trees."""
 
-        trees = self.forest.trees()
-
-        # Phase 1: Calculate shade for every tree.
-        shade_values = [
-            self.forest.calculate_shade(
-                self.forest.position_to_cell(tree.x, tree.y)
-            )
-            for tree in trees
-        ]
+        # Phase 1: shade S of every cell, from the state before anyone dies.
+        shade = self.forest.shade_grid()
 
         # Phase 2: Evaluate mortality.
         dead_cells = []
 
-        for tree, shade in zip(trees, shade_values, strict=True):
+        for cell, tree in self.forest.tree_cells():
             died = tree.die(
                 rng=self.rng,
-                shade=shade,
+                shade=float(shade[cell]),
                 environment_state=self.params.environment_state,
             )
 
             if died:
-                cell = self.forest.position_to_cell(
-                    tree.x, tree.y
-                )
-
                 dead_cells.append(cell)
 
         # Phase 3: Remove dead trees.

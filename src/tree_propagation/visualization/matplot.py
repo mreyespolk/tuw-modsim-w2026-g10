@@ -1,18 +1,23 @@
+from collections.abc import Sequence
+
 import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
 from matplotlib import patches
+from matplotlib.animation import FuncAnimation
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
-from tree_propagation.models import SeedShadowResult
+from tree_propagation.models import ForestSnapshot, SeedShadowResult
 from tree_propagation.types import DispersalType
 from tree_propagation.visualization.common import (
+    SPECIES_COLORS,
     compass_label_positions,
     compute_exponential_pdf_curve,
     compute_plot_extent,
     compute_sector_boundary_endpoints,
     exp_pdf_label,
+    thin_forest_history,
 )
 
 
@@ -378,3 +383,108 @@ def plot_species_seed_shadow_grid(
     )
 
     return fig
+
+
+# region Forest simulation
+
+# Marker diameter as a fraction of the cell edge: fixed size, or growing with height class k.
+FOREST_FIXED_MARKER_FRACTION = 0.6
+FOREST_MARKER_FRACTION_BASE = 0.3
+FOREST_MARKER_FRACTION_PER_HEIGHT_CLASS = 0.09
+
+
+def _forest_frame_arrays(
+    snapshot: ForestSnapshot,
+    size_by_height: bool,
+    cell_points: float,
+) -> tuple[np.ndarray, list[str], np.ndarray]:
+    """Offsets, colours and marker areas (pt²) of one snapshot, sorted so taller trees are drawn last."""
+
+    trees = sorted(snapshot.trees, key=lambda tree: tree.height_class)
+
+    offsets = np.array([[tree.x, tree.y] for tree in trees], dtype=float).reshape(-1, 2)
+    colors = [SPECIES_COLORS.get(tree.species, "#888888") for tree in trees]
+
+    if size_by_height:
+        fractions = np.array([
+            FOREST_MARKER_FRACTION_BASE + FOREST_MARKER_FRACTION_PER_HEIGHT_CLASS * tree.height_class
+            for tree in trees
+        ])
+    else:
+        fractions = np.full(len(trees), FOREST_FIXED_MARKER_FRACTION)
+
+    sizes = (np.minimum(fractions, 1.0) * cell_points) ** 2
+    return offsets, colors, sizes
+
+
+def animate_forest(
+    history: Sequence[ForestSnapshot],
+    rows: int,
+    cols: int,
+    cell_size: float,
+    species_names: Sequence[str],
+    year_step: int = 1,
+    size_by_height: bool = True,
+    interval_ms: int = 100,
+    figsize: tuple[float, float] = (9.0, 7.0),
+) -> FuncAnimation:
+    """Animate the forest history as a Matplotlib animation (e.g. to save as a GIF).
+
+    Taller trees are drawn on top of shorter ones regardless of species. Marker diameters are
+    expressed relative to the cell edge, so the picture looks the same for any grid size.
+    Only every `year_step`-th year is drawn (the final year is always kept).
+    """
+
+    if not history:
+        raise ValueError("Forest history cannot be empty.")
+    if not (isinstance(year_step, int) and not isinstance(year_step, bool) and year_step >= 1):
+        raise ValueError("'year_step' must be a positive integer.")
+
+    frames = thin_forest_history(history, year_step)
+
+    fig, ax = plt.subplots(figsize=figsize, facecolor="#FFFFFF")
+    width, height = cols * cell_size, rows * cell_size
+    ax.set_xlim(0, width)
+    ax.set_ylim(0, height)
+    ax.set_aspect("equal")
+    ax.set_xticks(np.arange(0, width + cell_size / 2, cell_size))
+    ax.set_yticks(np.arange(0, height + cell_size / 2, cell_size))
+    ax.tick_params(labelbottom=False, labelleft=False, length=0)
+    ax.grid(True, color="#DDDDDD", linewidth=0.5)
+    ax.set_xlabel(f"East [m] (0–{width:.0f})")
+    ax.set_ylabel(f"North [m] (0–{height:.0f})")
+
+    ax.legend(
+        handles=[
+            Line2D([], [], marker="o", linestyle="", markersize=8,
+                   markerfacecolor=SPECIES_COLORS.get(name, "#888888"), markeredgecolor="white", label=name)
+            for name in species_names
+        ],
+        title="Species",
+        loc="upper left",
+        bbox_to_anchor=(1.01, 1.0),
+        frameon=False,
+    )
+    # Fixed margins (not tight_layout): leave room for the title above and the legend on the right.
+    fig.subplots_adjust(left=0.06, right=0.80, top=0.93, bottom=0.06)
+
+    # Cell edge in points, measured after layout so marker sizes match the drawn grid.
+    fig.canvas.draw()
+    cell_points = ax.get_window_extent().width / cols * 72.0 / fig.dpi
+
+    scatter = ax.scatter([], [], s=[], edgecolors="white", linewidths=0.4, alpha=0.9)
+    title = ax.set_title("")
+
+    def update(frame_index: int):
+        snapshot = frames[frame_index]
+        offsets, colors, sizes = _forest_frame_arrays(snapshot, size_by_height, cell_points)
+        scatter.set_offsets(offsets)
+        scatter.set_facecolors(colors)
+        scatter.set_sizes(sizes)
+        title.set_text(f"Year {snapshot.year} | {snapshot.population} trees")
+        return scatter, title
+
+    update(0)
+    return FuncAnimation(fig, update, frames=len(frames), interval=interval_ms, blit=False)
+
+# endregion

@@ -14,6 +14,7 @@ from tree_propagation.models import ForestSnapshot, SeedShadowMetrics, SeedShado
 from tree_propagation.species_config import SPECIES_TRAIT_LABELS, SpeciesConfig
 from tree_propagation.types import DispersalType
 from tree_propagation.visualization.common import (
+    SPECIES_COLORS,
     compass_label_positions,
     compute_directional_transects,
     compute_distance_rings,
@@ -23,22 +24,10 @@ from tree_propagation.visualization.common import (
     default_distance_limit,
     exp_pdf_label,
     exponential_pdf,
+    thin_forest_history,
 )
 from tree_propagation.wind_config import DEFAULT_WIND_ROSE, WindRose
 
-SPECIES_COLORS: dict[str, str] = {
-    "Ahorn": "#2E86AB",
-    "Akazie": "#E67E22",
-    "Buche": "#26734D",
-    "Esche": "#9467BD",
-    "Kastanie": "#8C564B",
-    "Kiefer": "#7F7F7F",
-    "Kirsche": "#E377C2",
-    "Linde": "#BCBD22",
-    "Pappel": "#D62728",
-    "Platane": "#17BECF",
-    "Zürgelbaum": "#90BE6D",
-}
 
 @dataclass(frozen=True)
 class DispersalStyle:
@@ -1105,24 +1094,6 @@ def plot_directional_transects(
     )
     return fig
 
-def _thin_forest_history(
-    history: Sequence[ForestSnapshot],
-    year_step: int,
-) -> list[ForestSnapshot]:
-    """Keep every `year_step`-th year (counted from the first snapshot) plus the final snapshot."""
-
-    first_year = history[0].year
-    thinned = [
-        snapshot for snapshot in history
-        if (snapshot.year - first_year) % year_step == 0
-    ]
-
-    if thinned[-1] is not history[-1]:
-        thinned.append(history[-1])
-
-    return thinned
-
-
 def plot_forest_animation(
     history: Sequence[ForestSnapshot],
     rows: int,
@@ -1147,7 +1118,7 @@ def plot_forest_animation(
     if not (isinstance(year_step, int) and not isinstance(year_step, bool) and year_step >= 1):
         raise ValueError("'year_step' must be a positive integer.")
 
-    history = _thin_forest_history(history, year_step)
+    history = thin_forest_history(history, year_step)
     height_layers = _forest_height_layers(history)
 
     def traces_for(snapshot: ForestSnapshot) -> list[go.Scatter]:

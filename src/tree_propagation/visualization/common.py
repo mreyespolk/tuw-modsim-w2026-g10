@@ -1,8 +1,9 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
-from tree_propagation.models import SeedShadowResult
+from tree_propagation.models import ForestSnapshot, SeedShadowResult
 from tree_propagation.types import DispersalType
 from tree_propagation.wind_config import (
     DEFAULT_WIND_ROSE,
@@ -173,3 +174,41 @@ def compute_directional_transects(
         )
 
     return transects
+
+
+# region Forest simulation
+
+# Species colours shared by all forest plots (Plotly app and Matplotlib GIF/report figures).
+SPECIES_COLORS: dict[str, str] = {
+    "Ahorn": "#2E86AB",
+    "Akazie": "#E67E22",
+    "Buche": "#26734D",
+    "Esche": "#9467BD",
+    "Kastanie": "#8C564B",
+    "Kiefer": "#7F7F7F",
+    "Kirsche": "#E377C2",
+    "Linde": "#BCBD22",
+    "Pappel": "#D62728",
+    "Platane": "#17BECF",
+    "Zürgelbaum": "#90BE6D",
+}
+
+
+def thin_forest_history(
+    history: Sequence[ForestSnapshot],
+    year_step: int,
+) -> list[ForestSnapshot]:
+    """Keep every `year_step`-th year (counted from the first snapshot) plus the final snapshot."""
+
+    first_year = history[0].year
+    thinned = [
+        snapshot for snapshot in history
+        if (snapshot.year - first_year) % year_step == 0
+    ]
+
+    if thinned[-1] is not history[-1]:
+        thinned.append(history[-1])
+
+    return thinned
+
+# endregion

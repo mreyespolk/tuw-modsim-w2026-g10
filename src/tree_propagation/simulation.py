@@ -2,19 +2,20 @@ from dataclasses import dataclass
 
 import numpy as np
 
+import tree_propagation.type_validation as type_validation
 from tree_propagation.agent import TreeAgent
 from tree_propagation.consts import DEFAULT_HEIGHT_CLASS, DEFAULT_RANDOM_SEED
 from tree_propagation.environment import DEFAULT_ENVIRONMENT_STATE, EnvironmentState
-from tree_propagation.models import DispersalHistory, SeedShadowResult
-from tree_propagation.species_config import SpeciesConfig
-import tree_propagation.type_validation as type_validation
 from tree_propagation.establishment import SeedBatch, establish_seeds
 from tree_propagation.forest import ForestGrid
 from tree_propagation.models import (
+    DispersalHistory,
     ForestSnapshot,
     ForestYearStatistics,
+    SeedShadowResult,
     TreeSnapshot,
 )
+from tree_propagation.species_config import SpeciesConfig
 
 DEFAULT_SEED_DISPERSAL_SIMULATION_INSTANCES = 1000
 DEFAULT_FOREST_SIMULATION_YEARS = 250

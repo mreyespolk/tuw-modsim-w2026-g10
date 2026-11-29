@@ -8,7 +8,7 @@ from tree_propagation.environment import DEFAULT_ENVIRONMENT_STATE, EnvironmentS
 from tree_propagation.models import DispersalHistory, SeedShadowResult
 from tree_propagation.species_config import SpeciesConfig
 import tree_propagation.type_validation as type_validation
-from tree_propagation.establishment import Seed, establish_seeds
+from tree_propagation.establishment import SeedBatch, establish_seeds
 from tree_propagation.forest import ForestGrid
 from tree_propagation.models import (
     ForestSnapshot,
@@ -125,37 +125,29 @@ class ForestSimulation:
             )
         )
 
-    def _produce_and_disperse_seeds(self) -> list[Seed]:
-        """Produce and disperse seeds from the initial population."""
+    def _produce_and_disperse_seeds(self) -> SeedBatch:
+        """Produce and disperse seeds from the current population (state at the start of the year)."""
 
         trees = self.forest.trees()
-        seeds: list[Seed] = []
 
         # Stage 1: Seed production.
         for tree in trees:
             tree.produce_seeds(rng=self.rng)
 
         # Stage 2: Seed dispersal.
+        dispersals = []
         for tree in trees:
             xs, ys, _ = tree.disperse_seeds(
                 rng=self.rng,
                 environment_state=self.params.environment_state,
             )
+            dispersals.append((tree.species_config, xs, ys))
 
-            for x, y in zip(xs, ys, strict=True):
-                seeds.append(
-                    Seed(
-                        species_config=tree.species_config,
-                        x=float(x),
-                        y=float(y),
-                    )
-                )
-
-        return seeds
+        return SeedBatch.from_dispersals(dispersals)
 
     def _establish_seeds(
         self,
-        seeds: list[Seed],
+        seeds: SeedBatch,
     ) -> tuple[TreeAgent, ...]:
         """Establish seeds on empty forest cells."""
 

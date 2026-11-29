@@ -57,6 +57,39 @@ class ForestGrid:
             math.floor(x / self.cell_size),
         )
 
+    def positions_to_cells(self, xs: np.ndarray, ys: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Vectorised `position_to_cell`: map metre coordinate arrays to ``(rows, cols)`` index arrays.
+
+        Indices may fall outside the grid; use `in_bounds_mask` to filter them.
+        """
+
+        xs = np.asarray(xs, dtype=float)
+        ys = np.asarray(ys, dtype=float)
+
+        if not (np.isfinite(xs).all() and np.isfinite(ys).all()):
+            raise ValueError("Coordinates must be finite real numbers.")
+
+        return (
+            np.floor(ys / self.cell_size).astype(np.intp),
+            np.floor(xs / self.cell_size).astype(np.intp),
+        )
+
+    def in_bounds_mask(self, rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
+        """Vectorised `in_bounds` for arrays of row and column indices."""
+
+        return (rows >= 0) & (rows < self.rows) & (cols >= 0) & (cols < self.cols)
+
+    def occupancy_grid(self) -> np.ndarray:
+        """Boolean ``(rows, cols)`` array, True where a cell holds a tree."""
+
+        occupied = np.zeros((self.rows, self.cols), dtype=bool)
+
+        if self._trees:
+            rows, cols = zip(*self._trees, strict=True)
+            occupied[list(rows), list(cols)] = True
+
+        return occupied
+
     def in_bounds(self, cell: Cell) -> bool:
         row, col = cell
 

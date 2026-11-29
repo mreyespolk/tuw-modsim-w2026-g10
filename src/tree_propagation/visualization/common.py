@@ -211,4 +211,123 @@ def thin_forest_history(
 
     return thinned
 
+
+# Heatmap colouring: a tree's species colour is mixed with white; strength grows linearly from
+# MIN_HEIGHT_SHADE at k = 0 to 1 at the species' maximal height class K. Empty cells are white.
+MIN_HEIGHT_SHADE = 0.3
+DEFAULT_SPECIES_COLOR = "#888888"
+EMPTY_CELL_RGB = (1.0, 1.0, 1.0)
+
+
+def hex_to_rgb(color: str) -> tuple[float, float, float]:
+    """Convert ``"#RRGGBB"`` to an RGB triple in [0, 1]."""
+    value = color.lstrip("#")
+    if len(value) != 6:
+        raise ValueError(f"Expected a '#RRGGBB' colour, got {color!r}.")
+    return tuple(int(value[i:i + 2], 16) / 255 for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+def forest_snapshot_grids(
+    snapshot: ForestSnapshot,
+    rows: int,
+    cols: int,
+    cell_size: float,
+    species_names: Sequence[str],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Rasterise a snapshot into ``(species_grid, height_grid)``, both ``(rows, cols)`` int arrays.
+
+    ``species_grid`` holds the index into `species_names` of the tree in each cell and
+    ``height_grid`` its height class; both are ``-1`` for empty cells. Cells are derived from the
+    trees' metre positions (``row = ⌊y / Δ⌋``, ``col = ⌊x / Δ⌋``), as in `ForestGrid`.
+    """
+
+    species_grid = np.full((rows, cols), -1, dtype=np.int16)
+    height_grid = np.full((rows, cols), -1, dtype=np.int16)
+
+    trees = snapshot.trees
+    if not trees:
+        return species_grid, height_grid
+
+    index_by_name = {name: i for i, name in enumerate(species_names)}
+    unknown = {tree.species for tree in trees} - index_by_name.keys()
+    if unknown:
+        raise ValueError(f"Species not in 'species_names': {sorted(unknown)}")
+
+    count = len(trees)
+    xs = np.fromiter((tree.x for tree in trees), dtype=float, count=count)
+    ys = np.fromiter((tree.y for tree in trees), dtype=float, count=count)
+    species = np.fromiter((index_by_name[tree.species] for tree in trees), dtype=np.int16, count=count)
+    heights = np.fromiter((tree.height_class for tree in trees), dtype=np.int16, count=count)
+
+    row_idx = np.floor(ys / cell_size).astype(np.intp)
+    col_idx = np.floor(xs / cell_size).astype(np.intp)
+    inside = (row_idx >= 0) & (row_idx < rows) & (col_idx >= 0) & (col_idx < cols)
+
+    species_grid[row_idx[inside], col_idx[inside]] = species[inside]
+    height_grid[row_idx[inside], col_idx[inside]] = heights[inside]
+    return species_grid, height_grid
+
+
+def forest_heatmap_rgb(
+    species_grid: np.ndarray,
+    height_grid: np.ndarray,
+    species_names: Sequence[str],
+    max_height_classes: Sequence[int] | None = None,
+    min_shade: float = MIN_HEIGHT_SHADE,
+) -> np.ndarray:
+    """RGB image ``(rows, cols, 3)`` in [0, 1] of a rasterised forest (see `forest_snapshot_grids`).
+
+    Each occupied cell gets its species colour (`SPECIES_COLORS`). With `max_height_classes`
+    (one K per species, aligned with `species_names`), shorter trees are lighter: the colour is
+    mixed with white at strength ``min_shade + (1 − min_shade) · k / K``. Without it, every tree
+    gets its full species colour. Empty cells are white.
+    """
+
+    if not 0 <= min_shade <= 1:
+        raise ValueError("'min_shade' must be between 0 and 1.")
+    if max_height_classes is not None and len(max_height_classes) != len(species_names):
+        raise ValueError("'max_height_classes' must have one entry per species.")
+
+    palette = np.array([hex_to_rgb(SPECIES_COLORS.get(name, DEFAULT_SPECIES_COLOR)) for name in species_names])
+
+    rgb = np.empty((*species_grid.shape, 3), dtype=float)
+    rgb[:] = EMPTY_CELL_RGB
+
+    occupied = species_grid >= 0
+    species = species_grid[occupied]
+    base = palette[species]
+
+    if max_height_classes is None:
+        strength = np.ones(len(species))
+    else:
+        k_max = np.asarray(max_height_classes, dtype=float)[species]
+        fraction = np.clip(height_grid[occupied] / k_max, 0.0, 1.0)
+        strength = min_shade + (1 - min_shade) * fraction
+
+    rgb[occupied] = 1 - (1 - base) * strength[:, None]
+    return rgb
+
+
+def species_share_series(
+    history: Sequence[ForestSnapshot],
+    species_names: Sequence[str],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Species shares of the population over time.
+
+    Returns ``(years, shares)``: ``years`` has one entry per snapshot, ``shares`` has shape
+    ``(len(species_names), len(history))`` in percent of that year's population (columns sum to
+    100, or to 0 in a year without trees).
+    """
+
+    years = np.array([snapshot.year for snapshot in history], dtype=float)
+    counts = np.array(
+        [[snapshot.species_counts.get(name, 0) for snapshot in history] for name in species_names],
+        dtype=float,
+    ).reshape(len(species_names), len(history))
+    population = np.array([snapshot.population for snapshot in history], dtype=float)
+
+    shares = np.divide(100 * counts, population, out=np.zeros_like(counts), where=population > 0)
+    return years, shares
+
 # endregion
+

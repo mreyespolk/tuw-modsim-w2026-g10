@@ -59,3 +59,119 @@ def test_frame_arrays_draw_taller_trees_last_and_size_by_height():
 
     _, _, fixed = vmpl._forest_frame_arrays(snapshot, size_by_height=False, cell_points=20.0)
     assert len(set(fixed.tolist())) == 1
+
+
+# region Heatmap
+
+from tree_propagation.visualization.common import (  # noqa: E402
+    MIN_HEIGHT_SHADE,
+    forest_heatmap_rgb,
+    forest_snapshot_grids,
+    hex_to_rgb,
+)
+
+SPECIES = ("Ahorn", "Buche")
+
+
+def test_forest_snapshot_grids_maps_metres_to_cells():
+    snapshot = ForestSnapshot(
+        year=0,
+        trees=(
+            TreeSnapshot("Ahorn", 30, 2, 2.4, 0.1),    # row 0, col 0 (south-west corner)
+            TreeSnapshot("Buche", 60, 5, 14.9, 7.6),   # row 1, col 2
+            TreeSnapshot("Buche", 60, 5, 99.0, 99.0),  # outside a 2×3 grid: ignored
+        ),
+    )
+
+    species, heights = forest_snapshot_grids(snapshot, rows=2, cols=3, cell_size=5.0, species_names=SPECIES)
+
+    np.testing.assert_array_equal(species, [[0, -1, -1], [-1, -1, 1]])
+    np.testing.assert_array_equal(heights, [[2, -1, -1], [-1, -1, 5]])
+
+
+def test_forest_snapshot_grids_rejects_unknown_species():
+    snapshot = ForestSnapshot(year=0, trees=(TreeSnapshot("Eiche", 1, 0, 1.0, 1.0),))
+
+    with pytest.raises(ValueError, match="Eiche"):
+        forest_snapshot_grids(snapshot, 2, 2, 5.0, SPECIES)
+
+
+def test_forest_heatmap_rgb_lightens_shorter_trees():
+    species = np.array([[0, 0, -1, 1]])
+    heights = np.array([[0, 4, -1, 2]])
+    ahorn, buche = (np.array(hex_to_rgb(SPECIES_COLORS[name])) for name in SPECIES)
+
+    rgb = forest_heatmap_rgb(species, heights, SPECIES, max_height_classes=[4, 8])
+
+    np.testing.assert_allclose(rgb[0, 0], 1 - (1 - ahorn) * MIN_HEIGHT_SHADE)          # k = 0: lightest
+    np.testing.assert_allclose(rgb[0, 1], ahorn)                                       # k = K: full colour
+    np.testing.assert_allclose(rgb[0, 2], [1.0, 1.0, 1.0])                             # empty: white
+    np.testing.assert_allclose(rgb[0, 3], 1 - (1 - buche) * (MIN_HEIGHT_SHADE + (1 - MIN_HEIGHT_SHADE) * 2 / 8))
+
+    flat = forest_heatmap_rgb(species, heights, SPECIES, max_height_classes=None)
+    np.testing.assert_allclose(flat[0, 0], ahorn)                                      # no shading: full colour
+
+    with pytest.raises(ValueError, match="one entry per species"):
+        forest_heatmap_rgb(species, heights, SPECIES, max_height_classes=[4])
+
+
+def test_animate_forest_heatmap_draws_south_at_bottom():
+    history = [
+        ForestSnapshot(year=0, trees=(TreeSnapshot("Ahorn", 60, 5, 2.5, 2.5),)),
+        ForestSnapshot(year=1, trees=()),
+    ]
+
+    animation = vmpl.animate_forest_heatmap(history, 2, 3, 5.0, SPECIES, max_height_classes=[5, 6])
+
+    image = plt.gcf().axes[0].images[0]
+    assert image.origin == "lower"
+    assert tuple(image.get_extent()) == (0, 15.0, 0, 10.0)
+    np.testing.assert_allclose(image.get_array()[0, 0], hex_to_rgb(SPECIES_COLORS["Ahorn"]))
+    assert len(list(animation.new_frame_seq())) == 2
+
+# endregion
+
+
+# region Species share panel
+
+from tree_propagation.visualization.common import species_share_series  # noqa: E402
+
+
+def test_species_share_series_percent_of_population():
+    history = [
+        ForestSnapshot(year=0, trees=(TreeSnapshot("Ahorn", 1, 0, 1, 1), TreeSnapshot("Buche", 1, 0, 6, 1),
+                                      TreeSnapshot("Buche", 1, 0, 11, 1), TreeSnapshot("Buche", 1, 0, 16, 1))),
+        ForestSnapshot(year=1, trees=()),
+        ForestSnapshot(year=2, trees=(TreeSnapshot("Buche", 2, 0, 6, 1),)),
+    ]
+
+    years, shares = species_share_series(history, SPECIES)
+
+    np.testing.assert_array_equal(years, [0, 1, 2])
+    np.testing.assert_allclose(shares, [[25, 0, 0], [75, 0, 100]])   # empty year: all zero
+
+
+@pytest.mark.parametrize("animate", [vmpl.animate_forest_heatmap, vmpl.animate_forest])
+def test_share_panel_is_revealed_up_to_the_current_year(animate):
+    history = [ForestSnapshot(year=y, trees=(TreeSnapshot("Ahorn", 30, 2, 2.5, 2.5),)) for y in range(11)]
+
+    animation = animate(history, 2, 2, 5.0, SPECIES, year_step=5, show_species_shares=True)
+
+    fig = plt.gcf()
+    map_ax, share_ax = fig.axes
+    assert share_ax.get_xlim() == (0.0, 10.0)
+    assert share_ax.get_legend() is not None and map_ax.get_legend() is None
+
+    cover = next(p for p in share_ax.patches if p.get_facecolor()[:3] == (1.0, 1.0, 1.0))
+    animation._func(1)                         # second frame: year 5
+    assert (cover.get_x(), cover.get_width()) == (5, 5)
+    animation._func(2)                         # last frame: year 10, nothing hidden
+    assert cover.get_width() == 0
+
+
+def test_no_share_panel_by_default():
+    vmpl.animate_forest_heatmap([ForestSnapshot(year=0, trees=())], 2, 2, 5.0, SPECIES)
+
+    assert len(plt.gcf().axes) == 1
+
+# endregion

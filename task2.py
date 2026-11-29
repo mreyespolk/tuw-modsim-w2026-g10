@@ -21,10 +21,10 @@ from tree_propagation.simulation import (
     ForestSimulationParams,
 )
 from tree_propagation.species_config import SpeciesConfig, load_species_configs_from_csv
-from tree_propagation.visualization.matplot import animate_forest
+from tree_propagation.visualization.matplot import animate_forest, animate_forest_heatmap
 
 SPECIES_CSV = Path("data/tree_species_config.csv")
-DEFAULT_OUTPUT = Path("outputs/task2_forest.gif")
+DEFAULT_OUTPUT_DIR = Path("outputs")
 
 DEFAULT_ROWS = 100
 DEFAULT_COLS = 100
@@ -35,6 +35,31 @@ DEFAULT_INITIAL_COVERAGE_PCT = 7.5
 def initial_tree_count(coverage_pct: float, capacity: int) -> int:
     """Number of initial trees for a coverage percentage of a grid with `capacity` cells."""
     return min(capacity, round(coverage_pct / 100 * capacity))
+
+
+def default_output_path(args: argparse.Namespace) -> Path:
+    """GIF path named after the parameters that produced it, e.g.
+    ``outputs/task2_heatmap_100x100_250y_750trees_seed42_step1_10fps.gif``.
+
+    Optional flags that change the picture are appended (``_noshade``, ``_noshares``, ``_fixedsize``).
+    """
+    parts = [
+        "task2",
+        args.style,
+        f"{args.rows}x{args.cols}",
+        f"{args.years}y",
+        f"{args.trees}trees",
+        f"seed{args.seed}",
+        f"step{args.year_step}",
+        f"{args.fps}fps",
+    ]
+    if args.style == "heatmap" and args.no_height_shading:
+        parts.append("noshade")
+    if args.style == "scatter" and args.fixed_size:
+        parts.append("fixedsize")
+    if args.no_shares:
+        parts.append("noshares")
+    return DEFAULT_OUTPUT_DIR / f"{'_'.join(parts)}.gif"
 
 
 def parse_args() -> argparse.Namespace:
@@ -53,8 +78,13 @@ def parse_args() -> argparse.Namespace:
     initial.add_argument("--trees", type=int, default=None, help="initial number of trees (overrides --coverage)")
     add("--year-step", type=int, default=1, help="show every N-th year in the GIF (default: %(default)s)")
     add("--fps", type=int, default=10, help="GIF frames per second (default: %(default)s)")
-    add("--fixed-size", action="store_true", help="same marker size for all trees instead of sizing by height")
-    add("--out", type=Path, default=DEFAULT_OUTPUT, help="output GIF path (default: %(default)s)")
+    add("--style", choices=("heatmap", "scatter"), default="heatmap",
+        help="heatmap: filled cells, readable on large grids; scatter: one marker per tree (default: %(default)s)")
+    add("--no-height-shading", action="store_true", help="heatmap: full species colour regardless of height")
+    add("--no-shares", action="store_true", help="omit the species-composition panel next to the map")
+    add("--fixed-size", action="store_true", help="scatter: same marker size for all trees instead of sizing by height")
+    add("--out", type=Path, default=None,
+        help=f"output GIF path (default: {DEFAULT_OUTPUT_DIR}/ with a name built from the parameters)")
     add("--no-gif", action="store_true", help="skip rendering the GIF (e.g. for timing only)")
     args = parser.parse_args()
     if args.runs < 1:
@@ -69,6 +99,9 @@ def parse_args() -> argparse.Namespace:
         args.trees = initial_tree_count(args.coverage, capacity)
     elif not 0 <= args.trees <= capacity:
         parser.error(f"--trees must be between 0 and the grid capacity ({capacity})")
+
+    if args.out is None:
+        args.out = default_output_path(args)
     return args
 
 
@@ -118,18 +151,27 @@ def print_timing_summary(seconds: list[float]) -> None:
 
 
 def render_gif(args: argparse.Namespace, configs: dict[str, SpeciesConfig], history) -> None:
-    print(f"Rendering GIF for seed {args.seed} ({args.fps} fps, every {args.year_step} year(s)) ...")
+    print(f"Rendering {args.style} GIF for seed {args.seed} ({args.fps} fps, every {args.year_step} year(s)) ...")
     start = time.perf_counter()
-    animation = animate_forest(
+    species_names = tuple(configs)
+    common = dict(
         history=history,
         rows=args.rows,
         cols=args.cols,
         cell_size=DEFAULT_CELL_SIZE,
-        species_names=tuple(configs),
+        species_names=species_names,
         year_step=args.year_step,
-        size_by_height=not args.fixed_size,
         interval_ms=1000 // args.fps,
+        show_species_shares=not args.no_shares,
     )
+    if args.style == "heatmap":
+        max_height_classes = (
+            None if args.no_height_shading
+            else [configs[name].maximal_height_class for name in species_names]
+        )
+        animation = animate_forest_heatmap(**common, max_height_classes=max_height_classes)
+    else:
+        animation = animate_forest(**common, size_by_height=not args.fixed_size)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     animation.save(args.out, writer=PillowWriter(fps=args.fps))
     plt.close("all")

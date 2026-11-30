@@ -198,3 +198,71 @@ def test_shade_at_boundary(config):
         forest.add_tree(tree)
 
     assert forest.calculate_shade((0, 0)) == 3 / 8
+
+
+def test_positions_to_cells_matches_scalar_mapping():
+    forest = ForestGrid(4, 6, cell_size=5.0)
+    xs = np.array([0.0, 4.99, 5.0, 29.9, -0.1, 30.0, 12.3])
+    ys = np.array([0.0, 4.99, 5.0, 19.9, 3.0, 2.0, -7.5])
+
+    rows, cols = forest.positions_to_cells(xs, ys)
+
+    expected = [forest.position_to_cell(x, y) for x, y in zip(xs, ys)]
+    assert list(zip(rows.tolist(), cols.tolist())) == expected
+    np.testing.assert_array_equal(
+        forest.in_bounds_mask(rows, cols),
+        [forest.in_bounds(cell) for cell in expected],
+    )
+
+
+def test_positions_to_cells_rejects_non_finite():
+    with pytest.raises(ValueError, match="finite"):
+        ForestGrid(4, 4).positions_to_cells(np.array([1.0, np.nan]), np.array([1.0, 1.0]))
+
+
+def test_occupancy_grid(ahorn_species_config):
+    forest = ForestGrid(3, 4)
+    assert not forest.occupancy_grid().any()
+
+    for cell in ((0, 0), (2, 3)):
+        x, y = forest.cell_center(cell)
+        forest.add_tree(TreeAgent.from_height_class(ahorn_species_config, 1, x=x, y=y))
+
+    occupied = forest.occupancy_grid()
+    assert occupied.shape == (3, 4)
+    assert set(zip(*np.nonzero(occupied))) == {(0, 0), (2, 3)}
+
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize(("rows", "cols", "fill"), [(1, 1, 1.0), (1, 6, 0.5), (7, 5, 0.3), (12, 12, 0.8)])
+def test_shade_grid_matches_calculate_shade(tree_species_config, seed, rows, cols, fill):
+    """Whole-grid shade equals the per-cell reference everywhere, incl. seedlings (k = 0) and edges."""
+    rng = np.random.default_rng(seed)
+    forest = ForestGrid(rows, cols)
+    configs = list(tree_species_config.values())
+
+    for index in rng.choice(rows * cols, size=round(fill * rows * cols), replace=False):
+        cell = divmod(int(index), cols)
+        config = configs[int(rng.integers(len(configs)))]
+        x, y = forest.cell_center(cell)
+        height_class = int(rng.integers(0, config.maximal_height_class + 1))
+        forest.add_tree(TreeAgent.from_height_class(config, height_class, x=x, y=y))
+
+    shade = forest.shade_grid()
+
+    assert shade.shape == (rows, cols)
+    for row in range(rows):
+        for col in range(cols):
+            assert shade[row, col] == forest.calculate_shade((row, col))
+
+
+def test_height_grid_and_tree_cells(ahorn_species_config):
+    forest = ForestGrid(2, 3)
+    for cell, height_class in (((0, 1), 0), ((1, 2), 4)):
+        x, y = forest.cell_center(cell)
+        forest.add_tree(TreeAgent.from_height_class(ahorn_species_config, height_class, x=x, y=y))
+
+    np.testing.assert_array_equal(forest.height_grid(), [[-1, 0, -1], [-1, -1, 4]])
+    assert [cell for cell, _ in forest.tree_cells()] == [(0, 1), (1, 2)]
+    assert [tree for _, tree in forest.tree_cells()] == list(forest.trees())

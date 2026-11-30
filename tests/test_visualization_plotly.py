@@ -267,6 +267,44 @@ def test_forest_population_plot():
     np.testing.assert_array_equal(fig.data[-1].y, [1, 0])
 
 
+@pytest.mark.parametrize(
+    ("num_years", "year_step", "expected"),
+    [
+        (10, 1, [str(y) for y in range(11)]),
+        (10, 5, ["0", "5", "10"]),
+        (10, 4, ["0", "4", "8", "10"]),  # final year always kept
+        (3, 50, ["0", "3"]),
+    ],
+)
+def test_forest_animation_year_step(num_years, year_step, expected):
+    history = [ForestSnapshot(year=y, trees=()) for y in range(num_years + 1)]
+
+    fig = vpl.plot_forest_animation(
+        history=history,
+        rows=10,
+        cols=10,
+        cell_size=5.0,
+        species_names=["Ahorn"],
+        year_step=year_step,
+    )
+
+    assert [frame.name for frame in fig.frames] == expected
+    assert [step.label for step in fig.layout.sliders[0].steps] == expected
+
+
+@pytest.mark.parametrize("year_step", [0, -1, 1.5, True])
+def test_forest_animation_rejects_invalid_year_step(year_step):
+    with pytest.raises(ValueError, match="year_step"):
+        vpl.plot_forest_animation(
+            history=[ForestSnapshot(year=0, trees=())],
+            rows=10,
+            cols=10,
+            cell_size=5.0,
+            species_names=["Ahorn"],
+            year_step=year_step,
+        )
+
+
 def test_forest_animation_rejects_empty_history():
     with pytest.raises(ValueError, match="history"):
         vpl.plot_forest_animation(
@@ -298,9 +336,87 @@ def test_forest_animation_marker_size_reflects_height():
         species_names=["Ahorn"],
     )
 
-    sizes = fig.data[0].marker.size
+    # One trace per height layer (0, 2, 5), each holding one tree.
+    sizes = [trace.marker.size[0] for trace in fig.data]
 
     assert 0 < sizes[0] < sizes[1] < sizes[2]
+
+
+def test_forest_animation_fixed_marker_size():
+    history = [
+        ForestSnapshot(
+            year=0,
+            trees=(
+                TreeSnapshot("Ahorn", 0, 0, 2.5, 2.5),
+                TreeSnapshot("Ahorn", 60, 5, 12.5, 12.5),
+            ),
+        )
+    ]
+
+    fig = vpl.plot_forest_animation(
+        history=history,
+        rows=10,
+        cols=10,
+        cell_size=5.0,
+        species_names=["Ahorn"],
+        size_by_height=False,
+    )
+
+    assert {trace.marker.size for trace in fig.data} == {vpl.FOREST_FIXED_MARKER_SIZE}
+    for frame in fig.frames:
+        assert {trace.marker.size for trace in frame.data} == {vpl.FOREST_FIXED_MARKER_SIZE}
+
+
+def test_forest_animation_draws_taller_trees_last():
+    # Tall Ahorn listed first in species order, short Pappel last: height must decide the order.
+    history = [
+        ForestSnapshot(
+            year=0,
+            trees=(
+                TreeSnapshot("Ahorn", 60, 5, 2.5, 2.5),
+                TreeSnapshot("Pappel", 5, 1, 7.5, 7.5),
+            ),
+        )
+    ]
+
+    fig = vpl.plot_forest_animation(
+        history=history,
+        rows=10,
+        cols=10,
+        cell_size=5.0,
+        species_names=["Ahorn", "Pappel"],
+    )
+
+    drawn = [
+        (trace.name, int(row[1]))
+        for trace in fig.data
+        if trace.customdata is not None
+        for row in trace.customdata
+    ]
+
+    assert drawn == [("Pappel", 1), ("Ahorn", 5)]
+
+
+def test_forest_animation_one_legend_entry_per_species():
+    history = [
+        ForestSnapshot(year=0, trees=(TreeSnapshot("Ahorn", 60, 5, 2.5, 2.5),)),
+        ForestSnapshot(year=1, trees=(TreeSnapshot("Ahorn", 5, 1, 2.5, 2.5),)),
+    ]
+
+    fig = vpl.plot_forest_animation(
+        history=history,
+        rows=10,
+        cols=10,
+        cell_size=5.0,
+        species_names=["Ahorn", "Buche"],
+    )
+
+    legend_entries = [trace.name for trace in fig.data if trace.showlegend]
+    assert legend_entries == ["Ahorn", "Buche"]
+    assert all(trace.legendgroup == trace.name for trace in fig.data)
+    # Layers (1, 5) × 2 species, identical across frames.
+    assert len(fig.data) == 4
+    assert all(len(frame.data) == 4 for frame in fig.frames)
 
 
 # endregion

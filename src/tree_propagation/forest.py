@@ -57,6 +57,39 @@ class ForestGrid:
             math.floor(x / self.cell_size),
         )
 
+    def positions_to_cells(self, xs: np.ndarray, ys: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Vectorised `position_to_cell`: map metre coordinate arrays to ``(rows, cols)`` index arrays.
+
+        Indices may fall outside the grid; use `in_bounds_mask` to filter them.
+        """
+
+        xs = np.asarray(xs, dtype=float)
+        ys = np.asarray(ys, dtype=float)
+
+        if not (np.isfinite(xs).all() and np.isfinite(ys).all()):
+            raise ValueError("Coordinates must be finite real numbers.")
+
+        return (
+            np.floor(ys / self.cell_size).astype(np.intp),
+            np.floor(xs / self.cell_size).astype(np.intp),
+        )
+
+    def in_bounds_mask(self, rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
+        """Vectorised `in_bounds` for arrays of row and column indices."""
+
+        return (rows >= 0) & (rows < self.rows) & (cols >= 0) & (cols < self.cols)
+
+    def occupancy_grid(self) -> np.ndarray:
+        """Boolean ``(rows, cols)`` array, True where a cell holds a tree."""
+
+        occupied = np.zeros((self.rows, self.cols), dtype=bool)
+
+        if self._trees:
+            rows, cols = zip(*self._trees, strict=True)
+            occupied[list(rows), list(cols)] = True
+
+        return occupied
+
     def in_bounds(self, cell: Cell) -> bool:
         row, col = cell
 
@@ -106,6 +139,11 @@ class ForestGrid:
 
         return tuple(self._trees.values())
 
+    def tree_cells(self) -> tuple[tuple[Cell, TreeAgent], ...]:
+        """Return a snapshot of ``(cell, tree)`` pairs, in the same order as `trees()`."""
+
+        return tuple(self._trees.items())
+
     """ === Moore Neighbourhood and Shade Methods === """
     def neighbours(self, cell: Cell) -> tuple[Cell, ...]:
         """Return valid cells in the Moore neighbourhood."""
@@ -145,6 +183,37 @@ class ForestGrid:
                 taller_neighbours += 1
 
         return taller_neighbours / len(MOORE_OFFSETS)
+
+    def height_grid(self) -> np.ndarray:
+        """Integer ``(rows, cols)`` array of height classes, ``-1`` for empty cells."""
+
+        heights = np.full((self.rows, self.cols), -1, dtype=np.int64)
+
+        for (row, col), tree in self._trees.items():
+            heights[row, col] = tree.height_class
+
+        return heights
+
+    def shade_grid(self) -> np.ndarray:
+        """Vectorised `calculate_shade` for every cell: float ``(rows, cols)`` array of S ∈ [0, 1].
+
+        S is the fraction of the 8 Moore neighbours holding a tree taller than the cell's own tree.
+        An empty cell compares against height 0, so every neighbour with k ≥ 1 counts. Neighbours
+        outside the grid count as empty; the denominator is always 8.
+        """
+
+        heights = self.height_grid()
+        own_height = np.maximum(heights, 0)
+
+        # Pad with empty cells (-1), which are never taller than anything.
+        padded = np.pad(heights, 1, constant_values=-1)
+        taller = np.zeros((self.rows, self.cols), dtype=np.int64)
+
+        for dr, dc in MOORE_OFFSETS:
+            neighbour = padded[1 + dr: 1 + dr + self.rows, 1 + dc: 1 + dc + self.cols]
+            taller += neighbour > own_height
+
+        return taller / len(MOORE_OFFSETS)
     """ =================================== """
 
     @classmethod

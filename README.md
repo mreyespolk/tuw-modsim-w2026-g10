@@ -31,8 +31,9 @@ Progress against the assignment tasks ([docs/tree_propagation.pdf](./docs/tree_p
 ## Agent model
 
 Each tree is an agent with a species σ, an age a in years, a height class k and an exact position
-(x, y) in meters. One time step is one year, and all trees are updated simultaneously from the state
-at the beginning of the year. Symbols are listed in [Species parameters](#species-parameters).
+(x, y) in meters. One time step is one year. Within a year, seed production and dispersal,
+establishment, growth and mortality run in this order. Seeds are produced and dispersed from the state
+at the beginning of the year; within each step, all trees and seeds are updated simultaneously. Symbols are listed in [Species parameters](#species-parameters).
 
 1. **Height class.** A tree climbs one class every T years up to its species' maximum K:
    `k = min(⌊a / T⌋, K)`. If only the height class is known (e.g. from the tree register), the age
@@ -45,12 +46,16 @@ at the beginning of the year. Symbols are listed in [Species parameters](#specie
      one of 8 sectors by its frequency, draw an angle uniformly within the 45° sector, then turn it
      180°. The wind rose gives where the wind blows *from*; seeds fly downwind.
    - *Animal / gravity:* `r̄ = d` (fixed per species) and the direction is uniform.
-4. **Establishment** *(not yet implemented).* A seed landing on an occupied cell is lost. On an
-   empty cell it establishes with probability `p_est · (1 − (1 − τ) · S)`, where S is the fraction
-   of the 8 neighbouring cells holding a taller tree. If several seeds establish in one cell, one is
-   chosen at random.
-5. **Growth** *(not yet implemented).* Every tree ages by one year.
-6. **Mortality** *(not yet implemented).* A tree dies with probability `1 / L + β · (1 − τ) · S`.
+4. **Establishment.** A seed landing outside the grid or on an occupied cell is lost. On an empty
+   cell it establishes with probability `p_est · (1 − (1 − τ) · S)`. If several seeds establish in
+   one cell, one is chosen uniformly at random.
+5. **Growth.** Every tree, including this year's newborns, ages by one year and its height class is
+   updated.
+6. **Mortality.** A tree dies with probability `min(1, 1 / L + β · (1 − τ) · S)`, using the shade
+   after growth. Deaths take effect together, so a tree dying this year still shades its neighbours.
+
+**Shade S** is the fraction of the 8 neighbouring cells holding a tree taller than the one in the
+cell (height 0 for an empty cell). Cells outside the grid count as empty; the denominator is always 8.
 
 Global defaults from the assignment: Δ = 5 m, s = 10, p_est = 0.5, β = 0.3.
 
@@ -115,6 +120,28 @@ pytest                    # run the test suite
 streamlit run app.py      # launch the dashboard locally
 ```
 
+## Forest simulation script
+
+[task2.py](./task2.py) runs the forest simulation from a random initial forest, prints run times and
+the final composition, and saves a GIF of the first run. Run it from the repository root:
+
+```sh
+python task2.py                                  # defaults: 100×100 cells, 250 years, 7.5% coverage
+python task2.py --seed 42 --year-step 5          # other seed, one frame every 5 years
+python task2.py --runs 10 --no-gif               # time 10 runs (seeds 10–19) without a GIF
+python task2.py --style scatter --rows 30 --cols 30
+```
+
+- **`--style`**: `heatmap` (default) fills each cell with its species' color, lighter for shorter
+  trees, and stays readable on large grids. `scatter` draws one marker per tree, best on small grids.
+- **Species composition**: a panel next to the map shows each species' share of all trees over time;
+  `--no-shares` hides it.
+- **Initial forest**: set by `--coverage` (percent of cells) or `--trees` (count).
+- **Output**: `outputs/`, with a filename built from the parameters, e.g.
+  `task2_heatmap_100x100_250y_750trees_seed10_step1_10fps.gif`. Use `--out` for another path.
+
+Wind strength, p_est and β always use the global defaults. `python task2.py --help` lists all options.
+
 ## Interactive dashboard
 
 The interactive dashboard was created using Streamlit.
@@ -136,7 +163,8 @@ streamlit run app.py
 ### App overview
 
 **Sidebar (global parameters):** random seed (with a *New seed* button), wind strength s, number of
-Monte Carlo instances N, and whether the plot axes are shared across the comparison columns.
+Monte Carlo instances N, and whether the plot axes are shared across the comparison columns. Seed and
+wind strength also apply to the forest simulation; the other two only to the seed shadow tab.
 
 - **Seed Shadow Simulation** – Compares three species side by side (by default one per dispersal
   type), each with its own height class k. Every column shows the summary metrics (total seeds,
@@ -148,6 +176,11 @@ Monte Carlo instances N, and whether the plot axes are shared across the compari
 - **Species Overview** – Compares the traits of all species at a chosen reference height class:
   pioneer–climax trade-off, life-cycle timelines, dispersal reach and height class over age, a trait
   heatmap, a 3D trait-space explorer and the full parameter table.
+- **Forest Simulation** – Runs the full yearly model on a random forest with a chosen grid, cell size,
+  initial population, number of years, p_est and β. Shows summary metrics, an animated map of the
+  trees and the population per species over time. The animation can skip years and draw trees at a
+  fixed size; taller trees are drawn on top. Changing these display options does not rerun the
+  simulation.
 
 ## Repository layout
 
@@ -155,9 +188,11 @@ Monte Carlo instances N, and whether the plot axes are shared across the compari
 app.py                  Streamlit app
 data/                   Species parameters and the Vienna tree inventory
 docs/                   Assignment PDF and LaTeX report
-src/tree_propagation/   Model package (agents, dispersal, simulation, metrics, plots)
+src/tree_propagation/   Model package (agents, forest grid, dispersal, simulation, metrics, plots)
 tests/                  pytest suite
-task*.ipynb             Notebooks for the assignment tasks
+task1.ipynb             Task 1: seed shadows per species; exports report figures and tables
+task2.py                Task 2: forest simulation and GIF
+outputs/                Generated GIFs (not meant for version control)
 ```
 
 ## Git workflow

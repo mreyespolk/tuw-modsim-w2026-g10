@@ -4,15 +4,19 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 import tree_propagation.visualization.plotly as vpl
 from tree_propagation.consts import DEFAULT_HEIGHT_CLASS, DEFAULT_RANDOM_SEED
 from tree_propagation.environment import DEFAULT_WIND_STRENGTH, EnvironmentState
+from tree_propagation.forest import ForestGrid
 from tree_propagation.metrics import evaluate_seed_shadow
 from tree_propagation.models import SeedShadowMetrics, SeedShadowResult
 from tree_propagation.simulation import (
     DEFAULT_SEED_DISPERSAL_SIMULATION_INSTANCES,
+    ForestSimulation,
+    ForestSimulationParams,
     SeedDispersalSimulation,
     SeedDispersalSimulationParams,
 )
@@ -25,12 +29,6 @@ from tree_propagation.tables import build_species_trait_table, windrose_to_dataf
 from tree_propagation.types import DispersalType
 from tree_propagation.visualization.common import compute_plot_extent
 from tree_propagation.wind_config import DEFAULT_WIND_ROSE, WindRose
-from tree_propagation.forest import ForestGrid
-
-from tree_propagation.simulation import (
-    ForestSimulation,
-    ForestSimulationParams,
-)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -391,7 +389,7 @@ def render_forest_simulation_tab(
         rows = st.number_input(
             "Grid rows",
             min_value=5,
-            max_value=50,
+            max_value=250,
             value=20,
             step=5,
             key="forest_rows",
@@ -400,7 +398,7 @@ def render_forest_simulation_tab(
         cols = st.number_input(
             "Grid columns",
             min_value=5,
-            max_value=50,
+            max_value=250,
             value=20,
             step=5,
             key="forest_cols",
@@ -486,11 +484,23 @@ def render_forest_simulation_tab(
         st.info("Configure the parameters and run the simulation.")
         return
 
-    history = result["history"]
-    species_names = result["species_names"]
+    _render_forest_metrics(result)
+    _render_forest_animation(result)
 
-    initial = history[0]
-    final = history[-1]
+    st.plotly_chart(
+        vpl.plot_forest_population(
+            history=result["history"],
+            species_names=result["species_names"],
+        ),
+        width="stretch",
+        key="forest_population",
+    )
+
+
+def _render_forest_metrics(result: dict) -> None:
+    """Summary metrics of a finished forest run."""
+    initial = result["history"][0]
+    final = result["history"][-1]
 
     m1, m2, m3, m4 = st.columns(4)
 
@@ -515,26 +525,65 @@ def render_forest_simulation_tab(
         f"{100 * final.population / (result['rows'] * result['cols']):.1f}%",
     )
 
-    st.plotly_chart(
-        vpl.plot_forest_animation(
-            history=history,
+
+def _forest_animation_figure(result: dict, year_step: int, size_by_height: bool) -> go.Figure:
+    """Build the forest animation, reusing the last figure if run and display options are unchanged.
+
+    Building the animation takes seconds for long runs; this avoids rebuilding it on reruns
+    triggered by unrelated widgets. Only the most recent figure is kept.
+    """
+    cache_key = (id(result["history"]), year_step, size_by_height)
+    cached = st.session_state.get("forest_animation_figure")
+    if cached is not None and cached[0] == cache_key:
+        return cached[1]
+
+    with st.spinner("Building animation..."):
+        fig = vpl.plot_forest_animation(
+            history=result["history"],
             rows=result["rows"],
             cols=result["cols"],
             cell_size=result["cell_size"],
-            species_names=species_names,
-        ),
-        width="stretch",
-        key="forest_animation",
-    )
+            species_names=result["species_names"],
+            year_step=year_step,
+            size_by_height=size_by_height,
+        )
+    st.session_state["forest_animation_figure"] = (cache_key, fig)
+    return fig
 
-    st.plotly_chart(
-        vpl.plot_forest_population(
-            history=history,
-            species_names=species_names,
-        ),
-        width="stretch",
-        key="forest_population",
-    )
+
+@st.fragment
+def _render_forest_animation(result: dict) -> None:
+    """Animation display controls and the animation itself.
+
+    Runs as a fragment: changing a display control reruns only this function, not the whole app
+    (and never the simulation). The figure is built *before* the controls are drawn, reading the
+    control values from session state, so controls and plot appear together.
+    """
+    year_step = int(st.session_state.get("forest_year_step", 1))
+    size_by_height = bool(st.session_state.get("forest_size_by_height", True))
+
+    fig = _forest_animation_figure(result, year_step, size_by_height)
+
+    step_col, size_col = st.columns(2)
+    with step_col:
+        st.number_input(
+            "Animation step (years per frame)",
+            min_value=1,
+            max_value=50,
+            value=1,
+            step=1,
+            key="forest_year_step",
+            help="Show every N-th year in the animation. The final year is always shown.",
+        )
+    with size_col:
+        st.toggle(
+            "Size trees by height class",
+            value=True,
+            key="forest_size_by_height",
+            help="Off: every tree has the same marker size, so tall crowns do not hide neighbours.",
+        )
+
+    st.plotly_chart(fig, width="stretch", key="forest_animation")
 
 def main() -> None:
     st.set_page_config(page_title="Seed Dispersal Explorer", layout="wide")

@@ -4,7 +4,7 @@ import numpy as np
 
 from tree_propagation.agent import TreeAgent
 from tree_propagation.environment import EnvironmentState
-from tree_propagation.establishment import Seed
+from tree_propagation.establishment import Seed, SeedBatch
 from tree_propagation.forest import ForestGrid
 from tree_propagation.simulation import (
     ForestSimulation,
@@ -135,9 +135,9 @@ def test_newborn_growth(
         rng=rng,
     )
 
-    seeds = [
+    seeds = SeedBatch.from_seeds([
         Seed(ahorn_species_config, x=2, y=2)
-    ]
+    ])
 
     with patch.object(
         simulation,

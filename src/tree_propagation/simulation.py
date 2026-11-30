@@ -1,20 +1,23 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
+import tree_propagation.type_validation as type_validation
 from tree_propagation.agent import TreeAgent
 from tree_propagation.consts import DEFAULT_HEIGHT_CLASS, DEFAULT_RANDOM_SEED
+from tree_propagation.dispersal import compute_mean_dispersal_distance, sample_dispersal_offsets
 from tree_propagation.environment import DEFAULT_ENVIRONMENT_STATE, EnvironmentState
-from tree_propagation.models import DispersalHistory, SeedShadowResult
-from tree_propagation.species_config import SpeciesConfig
-import tree_propagation.type_validation as type_validation
-from tree_propagation.establishment import Seed, establish_seeds
+from tree_propagation.establishment import SeedBatch, establish_seeds
 from tree_propagation.forest import ForestGrid
 from tree_propagation.models import (
+    DispersalHistory,
     ForestSnapshot,
     ForestYearStatistics,
+    SeedShadowResult,
     TreeSnapshot,
 )
+from tree_propagation.species_config import SpeciesConfig
 
 DEFAULT_SEED_DISPERSAL_SIMULATION_INSTANCES = 1000
 DEFAULT_FOREST_SIMULATION_YEARS = 250
@@ -80,6 +83,101 @@ class ForestSimulationParams:
                 "'num_years' must be a non-negative integer."
             )
 
+def produce_and_disperse_seeds(
+    trees: Sequence[TreeAgent],
+    environment_state: EnvironmentState,
+    rng: np.random.Generator,
+) -> SeedBatch:
+    """Spec steps 1–2 (seed production and dispersal) for a whole population, batched.
+
+    Same model as calling `TreeAgent.produce_seeds` and `TreeAgent.disperse_seeds` per tree:
+    a tree with ``age ≥ A`` and ``k ≥ 1`` produces ``N ~ Poisson(φ · k)`` seeds, each flying an
+    ``Exp(r̄)`` distance (r̄ from species and k) in a wind-rose or uniform direction, starting from
+    the parent's exact ``(x, y)``. Trees sharing (species, k) share r̄, so their seeds are sampled
+    in one call per group instead of one call per tree. Only the order of random draws differs
+    from the per-tree formulation, not the distributions. Agents' `seeds` attributes are not used.
+    """
+
+    if not trees:
+        return SeedBatch.empty()
+
+    num_trees = len(trees)
+    species_configs: list[SpeciesConfig] = []
+    index_by_name: dict[str, int] = {}
+
+    species_idx = np.empty(num_trees, dtype=np.intp)
+    heights = np.empty(num_trees, dtype=np.int64)
+    xs = np.empty(num_trees, dtype=float)
+    ys = np.empty(num_trees, dtype=float)
+    mean_seeds = np.zeros(num_trees, dtype=float)
+
+    for i, tree in enumerate(trees):
+        config = tree.species_config
+        idx = index_by_name.get(config.species_name)
+        if idx is None:
+            idx = index_by_name[config.species_name] = len(species_configs)
+            species_configs.append(config)
+
+        species_idx[i] = idx
+        heights[i] = tree.height_class
+        xs[i] = tree.x
+        ys[i] = tree.y
+        if tree.is_mature and tree.height_class > 0:
+            mean_seeds[i] = tree.height_adjusted_fecundity
+
+    # Step 1: seed production in one draw, for fertile trees only (immature or k = 0 trees make none).
+    counts = np.zeros(num_trees, dtype=np.int64)
+    fertile = np.flatnonzero(mean_seeds > 0)
+    if fertile.size:
+        counts[fertile] = rng.poisson(mean_seeds[fertile])
+    producing = np.flatnonzero(counts)
+
+    if producing.size == 0:
+        return SeedBatch.empty()
+
+    # Step 2: group producing trees by (species, height class); one dispersal sample per group.
+    group_key = species_idx[producing] * (int(heights.max()) + 1) + heights[producing]
+    order = np.argsort(group_key, kind="stable")
+    members_sorted = producing[order]
+    _, group_start = np.unique(group_key[order], return_index=True)
+    group_end = np.append(group_start[1:], members_sorted.size)
+
+    idx_parts: list[np.ndarray] = []
+    x_parts: list[np.ndarray] = []
+    y_parts: list[np.ndarray] = []
+
+    for start, end in zip(group_start.tolist(), group_end.tolist(), strict=True):
+        members = members_sorted[start:end]
+        group_species = int(species_idx[members[0]])
+        config = species_configs[group_species]
+        seeds_per_parent = counts[members]
+        total = int(seeds_per_parent.sum())
+
+        mean_distance = compute_mean_dispersal_distance(
+            config=config,
+            height_class=int(heights[members[0]]),
+            environment=environment_state,
+        )
+        dx, dy, _ = sample_dispersal_offsets(
+            count=total,
+            mean_distance=mean_distance,
+            dispersal_type=config.dispersal_type,
+            rng=rng,
+            wind_rose=environment_state.wind_rose,
+        )
+
+        idx_parts.append(np.full(total, group_species, dtype=np.intp))
+        x_parts.append(np.repeat(xs[members], seeds_per_parent) + dx)
+        y_parts.append(np.repeat(ys[members], seeds_per_parent) + dy)
+
+    return SeedBatch(
+        species_configs=tuple(species_configs),
+        species_idx=np.concatenate(idx_parts),
+        x=np.concatenate(x_parts),
+        y=np.concatenate(y_parts),
+    )
+
+
 class ForestSimulation:
     """Annual agent-based simulation of a forest."""
 
@@ -125,37 +223,18 @@ class ForestSimulation:
             )
         )
 
-    def _produce_and_disperse_seeds(self) -> list[Seed]:
-        """Produce and disperse seeds from the initial population."""
+    def _produce_and_disperse_seeds(self) -> SeedBatch:
+        """Produce and disperse seeds from the current population (state at the start of the year)."""
 
-        trees = self.forest.trees()
-        seeds: list[Seed] = []
-
-        # Stage 1: Seed production.
-        for tree in trees:
-            tree.produce_seeds(rng=self.rng)
-
-        # Stage 2: Seed dispersal.
-        for tree in trees:
-            xs, ys, _ = tree.disperse_seeds(
-                rng=self.rng,
-                environment_state=self.params.environment_state,
-            )
-
-            for x, y in zip(xs, ys, strict=True):
-                seeds.append(
-                    Seed(
-                        species_config=tree.species_config,
-                        x=float(x),
-                        y=float(y),
-                    )
-                )
-
-        return seeds
+        return produce_and_disperse_seeds(
+            trees=self.forest.trees(),
+            environment_state=self.params.environment_state,
+            rng=self.rng,
+        )
 
     def _establish_seeds(
         self,
-        seeds: list[Seed],
+        seeds: SeedBatch,
     ) -> tuple[TreeAgent, ...]:
         """Establish seeds on empty forest cells."""
 
@@ -175,31 +254,20 @@ class ForestSimulation:
     def _apply_mortality(self) -> int:
         """Evaluate mortality simultaneously and remove dead trees."""
 
-        trees = self.forest.trees()
-
-        # Phase 1: Calculate shade for every tree.
-        shade_values = [
-            self.forest.calculate_shade(
-                self.forest.position_to_cell(tree.x, tree.y)
-            )
-            for tree in trees
-        ]
+        # Phase 1: shade S of every cell, from the state before anyone dies.
+        shade = self.forest.shade_grid()
 
         # Phase 2: Evaluate mortality.
         dead_cells = []
 
-        for tree, shade in zip(trees, shade_values, strict=True):
+        for cell, tree in self.forest.tree_cells():
             died = tree.die(
                 rng=self.rng,
-                shade=shade,
+                shade=float(shade[cell]),
                 environment_state=self.params.environment_state,
             )
 
             if died:
-                cell = self.forest.position_to_cell(
-                    tree.x, tree.y
-                )
-
                 dead_cells.append(cell)
 
         # Phase 3: Remove dead trees.

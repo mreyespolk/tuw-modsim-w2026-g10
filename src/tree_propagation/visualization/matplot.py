@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -9,17 +9,19 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 from tree_propagation.models import ForestSnapshot, SeedShadowResult
+from tree_propagation.species_config import SpeciesConfig
 from tree_propagation.types import DispersalType
 from tree_propagation.visualization.common import (
-    SPECIES_COLORS,
-    forest_heatmap_rgb,
-    forest_snapshot_grids,
-    species_share_series,
     compass_label_positions,
     compute_exponential_pdf_curve,
     compute_plot_extent,
     compute_sector_boundary_endpoints,
     exp_pdf_label,
+    forest_heatmap_rgb,
+    forest_snapshot_grids,
+    get_species_color,
+    sector_share_series,
+    species_share_series,
     thin_forest_history,
 )
 
@@ -406,7 +408,7 @@ def _forest_frame_arrays(
     trees = sorted(snapshot.trees, key=lambda tree: tree.height_class)
 
     offsets = np.array([[tree.x, tree.y] for tree in trees], dtype=float).reshape(-1, 2)
-    colors = [SPECIES_COLORS.get(tree.species, "#888888") for tree in trees]
+    colors = [get_species_color(tree.species) for tree in trees]
 
     if size_by_height:
         fractions = np.array([
@@ -488,8 +490,12 @@ def _new_forest_axes(
 
 def _draw_species_share_panel(
     ax: plt.Axes,  # type: ignore
-    history: Sequence[ForestSnapshot],
+    years: np.ndarray,
+    shares: np.ndarray,
     species_names: Sequence[str],
+    title: str = "Species composition",
+    show_xlabel: bool = True,
+    show_ylabel: bool = True,
 ):
     """Stacked species shares over the whole run, revealed up to the current year.
 
@@ -498,20 +504,21 @@ def _draw_species_share_panel(
     current year. Returns ``show_until(year) -> artists`` for the animation update.
     """
 
-    years, shares = species_share_series(history, species_names)
     start = years[0]
     end = years[-1] if years[-1] > start else start + 1
 
     ax.stackplot(
         years, shares,
-        colors=[SPECIES_COLORS.get(name, "#888888") for name in species_names],
+        colors=[get_species_color(name) for name in species_names],
         linewidth=0,
     )
     ax.set_xlim(start, end)
     ax.set_ylim(0, 100)
-    ax.set_xlabel("Year")
-    ax.set_ylabel("Share of trees [%]")
-    ax.set_title("Species composition")
+    if show_xlabel:
+        ax.set_xlabel("Year")
+    if show_ylabel:
+        ax.set_ylabel("Share of trees [%]")
+    ax.set_title(title)
     ax.margins(0)
 
     # zorder 2: above the stacked areas (1), below the axes spines (2.5) so the frame stays visible.
@@ -557,7 +564,7 @@ def animate_forest(
         rows, cols, cell_size,
         legend_handles=[
             Line2D([], [], marker="o", linestyle="", markersize=8,
-                   markerfacecolor=SPECIES_COLORS.get(name, "#888888"), markeredgecolor="white", label=name)
+                   markerfacecolor=get_species_color(name), markeredgecolor="white", label=name)
             for name in species_names
         ],
         legend_title="Species",
@@ -565,7 +572,11 @@ def animate_forest(
         show_cell_grid=True,
         with_shares=show_species_shares,
     )
-    show_shares_until = _draw_species_share_panel(share_ax, history, species_names) if share_ax else None
+    if share_ax:
+        years, shares = species_share_series(history, species_names)
+        show_shares_until = _draw_species_share_panel(share_ax, years, shares, species_names)
+    else:
+        show_shares_until = None
 
     # Cell edge in points, measured after layout so marker sizes match the drawn grid.
     fig.canvas.draw()
@@ -578,7 +589,7 @@ def animate_forest(
         snapshot = frames[frame_index]
         offsets, colors, sizes = _forest_frame_arrays(snapshot, size_by_height, cell_points)
         scatter.set_offsets(offsets)
-        scatter.set_facecolors(colors)
+        scatter.set_facecolors(colors) # type: ignore
         scatter.set_sizes(sizes)
         title.set_text(f"Year {snapshot.year} | {snapshot.population} trees")
         share_artists = show_shares_until(snapshot.year) if show_shares_until else ()
@@ -617,7 +628,7 @@ def animate_forest_heatmap(
     fig, ax, share_ax = _new_forest_axes(
         rows, cols, cell_size,
         legend_handles=[
-            Patch(facecolor=SPECIES_COLORS.get(name, "#888888"), edgecolor="none", label=name)
+            Patch(facecolor=get_species_color(name), edgecolor="none", label=name)
             for name in species_names
         ],
         legend_title="Species\n(lighter = shorter)" if shade_by_height else "Species",
@@ -625,7 +636,11 @@ def animate_forest_heatmap(
         show_cell_grid=False,
         with_shares=show_species_shares,
     )
-    show_shares_until = _draw_species_share_panel(share_ax, history, species_names) if share_ax else None
+    if share_ax:
+        years, shares = species_share_series(history, species_names)
+        show_shares_until = _draw_species_share_panel(share_ax, years, shares, species_names)
+    else:
+        show_shares_until = None
 
     def frame_rgb(snapshot: ForestSnapshot) -> np.ndarray:
         species_grid, height_grid = forest_snapshot_grids(snapshot, rows, cols, cell_size, species_names)
@@ -650,4 +665,120 @@ def animate_forest_heatmap(
     update(0)
     return FuncAnimation(fig, update, frames=len(frames), interval=interval_ms, blit=False)
 
+
+def animate_forest_three_part(
+    history: Sequence[ForestSnapshot],
+    rows: int,
+    cols: int,
+    cell_size: float,
+    species_names: Sequence[str],
+    configs: Mapping[str, SpeciesConfig],
+    year_step: int = 1,
+    interval_ms: int = 100,
+    shade_by_height: bool = True,
+) -> FuncAnimation:
+    """Large 3-part animated layout:
+    - Left (full height): Forest heatmap
+    - Top-Right:          Overall species composition
+    - Bottom-Right:       3x3 quadrant/compass composition
+    """
+    _validate_forest_animation_args(history, year_step)
+    frames = thin_forest_history(history, year_step)
+
+    max_height_classes = (
+        [configs[name].maximal_height_class for name in species_names]
+        if shade_by_height
+        else None
+    )
+    years, overall_shares = species_share_series(history, species_names)
+    _, sector_shares = sector_share_series(history, rows, cols, cell_size, species_names)
+
+    fig = plt.figure(figsize=(16.5, 9.5), facecolor="#FFFFFF")
+    gs = fig.add_gridspec(
+        2, 2,
+        width_ratios=[1.35, 1.0],
+        height_ratios=[1.0, 1.35],
+        wspace=0.18,
+        hspace=0.26,
+    )
+
+    ax_map = fig.add_subplot(gs[:, 0])
+    ax_overall = fig.add_subplot(gs[0, 1])
+    sector_gs = gs[1, 1].subgridspec(3, 3, wspace=0.12, hspace=0.26)
+
+    def frame_rgb(snapshot: ForestSnapshot) -> np.ndarray:
+        species_grid, height_grid = forest_snapshot_grids(snapshot, rows, cols, cell_size, species_names)
+        return forest_heatmap_rgb(
+            species_grid,
+            height_grid,
+            species_names,
+            max_height_classes,
+            empty_rgb=(0.93, 0.93, 0.93),
+        )
+
+    im_map = ax_map.imshow(
+        frame_rgb(frames[0]),
+        origin="lower",
+        extent=(0, cols * cell_size, 0, rows * cell_size),
+        interpolation="nearest",
+    )
+    ax_map.set_xlabel(f"East [m] (0–{cols * cell_size:.0f})", fontsize=10)
+    ax_map.set_ylabel(f"North [m] (0–{rows * cell_size:.0f})", fontsize=10)
+    title_map = ax_map.set_title("", fontsize=12, fontweight="bold")
+
+    share_updaters = [
+        _draw_species_share_panel(ax_overall, years, overall_shares, species_names)
+    ]
+    ax_overall.title.set_fontsize(11)
+    ax_overall.title.set_fontweight("bold")
+
+    sector_labels = (("NW", "N", "NE"), ("W", "Center", "E"), ("SW", "S", "SE"))
+    for r in range(3):
+        for c in range(3):
+            ax_s = fig.add_subplot(sector_gs[r, c])
+            share_updaters.append(
+                _draw_species_share_panel(
+                    ax_s,
+                    years,
+                    sector_shares[r, c],
+                    species_names,
+                    title=sector_labels[r][c],
+                    show_xlabel=False,
+                    show_ylabel=False,
+                )
+            )
+            ax_s.title.set_fontsize(8.5)
+            ax_s.title.set_fontweight("bold")
+            if c > 0:
+                ax_s.set_yticklabels([])
+            else:
+                ax_s.tick_params(axis="y", labelsize=7)
+            if r < 2:
+                ax_s.set_xticklabels([])
+            else:
+                ax_s.tick_params(axis="x", labelsize=7)
+
+    fig.legend(
+        handles=[
+            Patch(facecolor=get_species_color(name), edgecolor="none", label=name)
+            for name in species_names
+        ],
+        title="Species\n(lighter = shorter)" if shade_by_height else "Species",
+        loc="center left",
+        bbox_to_anchor=(0.885, 0.5),
+        fontsize=9,
+        title_fontsize=9.5,
+        frameon=False,
+    )
+    fig.subplots_adjust(left=0.05, right=0.875, top=0.94, bottom=0.07)
+
+    def update(frame_index: int):
+        snapshot = frames[frame_index]
+        im_map.set_data(frame_rgb(snapshot))
+        title_map.set_text(f"Year {snapshot.year} | {snapshot.population} trees")
+        share_artists = [artist for show_until in share_updaters for artist in show_until(snapshot.year)]
+        return im_map, title_map, *share_artists
+
+    update(0)
+    return FuncAnimation(fig, update, frames=len(frames), interval=interval_ms, blit=False)
 # endregion

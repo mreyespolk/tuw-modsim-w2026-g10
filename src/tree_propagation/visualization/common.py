@@ -193,6 +193,26 @@ SPECIES_COLORS: dict[str, str] = {
     "Zürgelbaum": "#90BE6D",
 }
 
+SPECIES_COLORS2: dict[str, str] = {
+        "Ahorn": "#1a0099", # Deep indigo
+        "Akazie": "#ff5500", # Pure orange
+        "Buche":"#00802b", # Cool pine green
+        "Esche": "#7700b3", # Deep violet
+        "Kastanie": "#006666", # Dark teal
+        "Kiefer": "#111111", # Jet black
+        "Kirsche": "#e6008a", # Hot magenta
+        "Linde": "#592500", # Dark chocolate brown
+        "Pappel":  "#ffcc00", # Pure yellow
+        "Platane": "#00bfff", # Bright cyan
+        "Zürgelbaum":"#cc0000", # Pure red
+        
+    }
+
+
+def get_species_color(name: str) -> str:
+    """Get the colour for a species, falling back to grey if unknown."""
+    return SPECIES_COLORS.get(name, "#888888")
+
 
 def thin_forest_history(
     history: Sequence[ForestSnapshot],
@@ -274,13 +294,14 @@ def forest_heatmap_rgb(
     species_names: Sequence[str],
     max_height_classes: Sequence[int] | None = None,
     min_shade: float = MIN_HEIGHT_SHADE,
+    empty_rgb: tuple[float, float, float] = EMPTY_CELL_RGB,
 ) -> np.ndarray:
     """RGB image ``(rows, cols, 3)`` in [0, 1] of a rasterised forest (see `forest_snapshot_grids`).
 
     Each occupied cell gets its species colour (`SPECIES_COLORS`). With `max_height_classes`
     (one K per species, aligned with `species_names`), shorter trees are lighter: the colour is
     mixed with white at strength ``min_shade + (1 − min_shade) · k / K``. Without it, every tree
-    gets its full species colour. Empty cells are white.
+    gets its full species colour. Empty cells get `empty_rgb` (white by default).
     """
 
     if not 0 <= min_shade <= 1:
@@ -291,7 +312,7 @@ def forest_heatmap_rgb(
     palette = np.array([hex_to_rgb(SPECIES_COLORS.get(name, DEFAULT_SPECIES_COLOR)) for name in species_names])
 
     rgb = np.empty((*species_grid.shape, 3), dtype=float)
-    rgb[:] = EMPTY_CELL_RGB
+    rgb[:] = empty_rgb
 
     occupied = species_grid >= 0
     species = species_grid[occupied]
@@ -329,5 +350,44 @@ def species_share_series(
     shares = np.divide(100 * counts, population, out=np.zeros_like(counts), where=population > 0)
     return years, shares
 
-# endregion
 
+def sector_share_series(
+    history: Sequence[ForestSnapshot],
+    rows: int,
+    cols: int,
+    cell_size: float,
+    species_names: Sequence[str],
+    grid_divisions: int = 3,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Species shares (%) over time in a `grid_divisions × grid_divisions` spatial partition.
+
+    Returns ``(years, shares)`` where ``shares`` has shape
+    ``(grid_divisions, grid_divisions, len(species_names), len(history))``, with row 0 at the
+    northern edge and column 0 at the western edge.
+    """
+
+    n_species = len(species_names)
+    n_steps = len(history)
+    years = np.array([snapshot.year for snapshot in history], dtype=float)
+    counts = np.zeros((grid_divisions, grid_divisions, n_species, n_steps), dtype=float)
+
+    row_edges = np.linspace(0, rows, grid_divisions + 1)
+    col_edges = np.linspace(0, cols, grid_divisions + 1)
+
+    for t_idx, snapshot in enumerate(history):
+        species_grid, _ = forest_snapshot_grids(snapshot, rows, cols, cell_size, species_names)
+        occ_rows, occ_cols = np.nonzero(species_grid >= 0)
+        if occ_rows.size == 0:
+            continue
+
+        c_bins = np.clip(np.searchsorted(col_edges, occ_cols, side="right") - 1, 0, grid_divisions - 1)
+        r_bins = (grid_divisions - 1) - np.clip(
+            np.searchsorted(row_edges, occ_rows, side="right") - 1, 0, grid_divisions - 1
+        )
+        np.add.at(counts, (r_bins, c_bins, species_grid[occ_rows, occ_cols], t_idx), 1.0) # type: ignore
+
+    totals = counts.sum(axis=2, keepdims=True)
+    shares = np.divide(100.0 * counts, totals, out=np.zeros_like(counts), where=totals > 0)
+    return years, shares
+
+# endregion

@@ -226,3 +226,18 @@ CLAUDE.md
 *.jpeg
 *.jpg
 *.gif
+
+# LaTeX build files (main.pdf stays tracked)
+docs/overleaf/**/*.aux
+docs/overleaf/**/*.bbl
+docs/overleaf/**/*.bcf
+docs/overleaf/**/*.blg
+docs/overleaf/**/*.fdb_latexmk
+docs/overleaf/**/*.fls
+docs/overleaf/**/*.lof
+docs/overleaf/**/*.log
+docs/overleaf/**/*.lot
+docs/overleaf/**/*.out
+docs/overleaf/**/*.run.xml
+docs/overleaf/**/*.synctex.gz
+docs/overleaf/**/*.toc

@@ -1,5 +1,6 @@
 import math
 from collections.abc import Mapping
+from enum import StrEnum
 
 import numpy as np
 
@@ -7,7 +8,6 @@ import tree_propagation.type_validation as validation
 from tree_propagation.agent import TreeAgent
 from tree_propagation.species_config import SpeciesConfig
 from tree_propagation.types import AgentStatus
-
 
 Cell = tuple[int, int]
 
@@ -18,6 +18,12 @@ MOORE_OFFSETS: tuple[Cell, ...] = (
     (0, -1),           (0, 1),
     (1, -1),  (1, 0),  (1, 1),
 )
+
+
+class SpeciesSampling(StrEnum):
+    RANDOM = "random"
+    EQUAL = "equal"
+    STRATIFIED = "stratified"
 
 
 class ForestGrid:
@@ -225,9 +231,11 @@ class ForestGrid:
         configs: Mapping[str, SpeciesConfig],
         rng: np.random.Generator,
         cell_size: float = DEFAULT_CELL_SIZE,
+        species_sampling: SpeciesSampling | str = SpeciesSampling.EQUAL,
     ) -> "ForestGrid":
 
         forest = cls(rows, cols, cell_size)
+        sampling = SpeciesSampling(species_sampling)
 
         if (
             not validation.is_strict_int(num_trees)
@@ -237,23 +245,42 @@ class ForestGrid:
                 "num_trees must be between zero and grid capacity."
             )
 
-        species = tuple(configs.values())
+        if num_trees == 0:
+            return forest
 
-        if num_trees and not species:
+        species = tuple(configs.values())
+        n_species = len(species)
+
+        if not n_species:
             raise ValueError("At least one species is required.")
+
+        if sampling == SpeciesSampling.EQUAL:
+            per_species = num_trees // n_species
+            if per_species == 0:
+                raise ValueError(
+                    f"num_trees ({num_trees}) must be at least the number of species ({n_species}) "
+                    "when species_sampling is SpeciesSampling.EQUAL."
+                )
+            species_indices = np.repeat(np.arange(n_species), per_species)
+            rng.shuffle(species_indices)
+        elif sampling == SpeciesSampling.STRATIFIED:
+            base_order = np.arange(n_species)
+            rng.shuffle(base_order)
+            species_indices = np.resize(base_order, num_trees)
+            rng.shuffle(species_indices)
+        else:
+            species_indices = rng.integers(n_species, size=num_trees)
 
         selected_cells = rng.choice(
             rows * cols,
-            size=num_trees,
+            size=len(species_indices),
             replace=False,
         )
 
-        for index in selected_cells:
+        for index, sp_idx in zip(selected_cells, species_indices, strict=True):
             cell = divmod(int(index), cols)
 
-            config = species[
-                int(rng.integers(len(species)))
-            ]
+            config = species[int(sp_idx)]
 
             height_class = int(
                 rng.integers(1, config.maximal_height_class + 1)

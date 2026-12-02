@@ -2,9 +2,11 @@ from collections.abc import Mapping, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import seaborn as sns
 from matplotlib import patches
 from matplotlib.animation import FuncAnimation
+from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
@@ -781,4 +783,61 @@ def animate_forest_three_part(
 
     update(0)
     return FuncAnimation(fig, update, frames=len(frames), interval=interval_ms, blit=False)
+
+def plot_species_snapshots(
+    df: pd.DataFrame,
+    species_name: str,
+    years: Sequence[int],
+    rows: int,
+    cols: int,
+) -> plt.Figure:
+    """Plot spatial presence of the specified species (green) vs. other species (grey) and empty cells (white)."""
+    df_tagged = df.assign(is_target=np.where(df["species"] == species_name, 1, -1))
+
+    fig, axes = plt.subplots(
+        1,
+        len(years),
+        figsize=(10 * len(years) + 0.8, 10),
+        squeeze=False,
+        constrained_layout=True,
+    )
+    cbar_ax = fig.add_axes((1.01, 0.2, 0.015, 0.6))
+
+    # Index 0 (-1): grey, Index 1 (+1): green, NaN: white
+    cmap = ListedColormap(["#A6A6A6", "#2E8B57"])
+    cmap.set_bad("#FFFFFF")
+    norm = BoundaryNorm([-2, 0, 2], ncolors=2)
+
+    for idx, (ax, year) in enumerate(zip(axes[0], years, strict=True)):
+        grid = (
+            df_tagged[df_tagged["year"] == year]
+            .pivot(index="y_cell", columns="x_cell", values="is_target")
+            .reindex(index=range(rows), columns=range(cols))
+        )
+
+        sns.heatmap(
+            grid,
+            ax=ax,
+            cmap=cmap,
+            norm=norm,
+            square=True,
+            cbar=idx == len(years) - 1,
+            cbar_ax=cbar_ax if idx == len(years) - 1 else None,
+            cbar_kws={"ticks": [-1, 1]} if idx == len(years) - 1 else {},
+            xticklabels=False,
+            yticklabels=False,
+        )
+        ax.invert_yaxis()
+        ax.set_title(f"Year {year}", fontweight="bold")
+        ax.set_xlabel("East →")
+        ax.set_ylabel("North ↑" if idx == 0 else "")
+
+        # Keep frame borders visible so white empty cells don't blend into the background
+        for spine in ax.spines.values():
+            spine.set_visible(True)
+            spine.set_color("#CCCCCC")
+            spine.set_linewidth(0.8)
+
+    cbar_ax.set_yticklabels(["Other", "Target"])
+    return fig
 # endregion

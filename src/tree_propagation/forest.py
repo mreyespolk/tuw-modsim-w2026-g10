@@ -8,7 +8,6 @@ from tree_propagation.agent import TreeAgent
 from tree_propagation.species_config import SpeciesConfig
 from tree_propagation.types import AgentStatus
 
-
 Cell = tuple[int, int]
 
 DEFAULT_CELL_SIZE = 5.0

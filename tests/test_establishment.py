@@ -8,11 +8,12 @@ from tree_propagation.environment import EnvironmentState
 from tree_propagation.establishment import (
     Seed,
     SeedBatch,
-    establishment_probability,
     establish_seeds,
+    establishment_probability,
 )
 from tree_propagation.forest import ForestGrid
 from tree_propagation.species_config import SpeciesConfig
+
 
 def test_establishment_in_full_light(
     ahorn_species_config: SpeciesConfig,

@@ -12,6 +12,7 @@ from tree_propagation.simulation import (
 )
 from tree_propagation.species_config import SpeciesConfig
 
+
 def test_initial_snapshot(
     ahorn_species_config: SpeciesConfig,
 ):

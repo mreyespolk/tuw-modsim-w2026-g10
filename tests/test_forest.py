@@ -207,8 +207,8 @@ def test_positions_to_cells_matches_scalar_mapping():
 
     rows, cols = forest.positions_to_cells(xs, ys)
 
-    expected = [forest.position_to_cell(x, y) for x, y in zip(xs, ys)]
-    assert list(zip(rows.tolist(), cols.tolist())) == expected
+    expected = [forest.position_to_cell(x, y) for x, y in zip(xs, ys, strict=True)]
+    assert list(zip(rows.tolist(), cols.tolist(), strict=True)) == expected
     np.testing.assert_array_equal(
         forest.in_bounds_mask(rows, cols),
         [forest.in_bounds(cell) for cell in expected],
@@ -230,7 +230,7 @@ def test_occupancy_grid(ahorn_species_config):
 
     occupied = forest.occupancy_grid()
     assert occupied.shape == (3, 4)
-    assert set(zip(*np.nonzero(occupied))) == {(0, 0), (2, 3)}
+    assert set(zip(*np.nonzero(occupied), strict=True)) == {(0, 0), (2, 3)}
 
 
 

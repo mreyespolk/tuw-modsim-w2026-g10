@@ -4,9 +4,10 @@ Run with: python -m pytest -v tests/test_tree_agent.py
 Shared fixtures (rng, ahorn_species_config, north_only_wind_rose) live in conftest.py.
 """
 
+from unittest.mock import Mock
+
 import numpy as np
 import pytest
-from unittest.mock import Mock
 
 from tree_propagation.agent import TreeAgent
 from tree_propagation.environment import DEFAULT_ENVIRONMENT_STATE, EnvironmentState

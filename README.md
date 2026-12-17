@@ -192,6 +192,7 @@ src/tree_propagation/   Model package (agents, forest grid, dispersal, simulatio
 tests/                  pytest suite
 task1.ipynb             Task 1: seed shadows per species; exports report figures and tables
 task2.py                Task 2: forest simulation and GIF
+task3.ipynb             Task 3: measures of the outcomes of the model
 outputs/                Generated GIFs (not meant for version control)
 ```
 

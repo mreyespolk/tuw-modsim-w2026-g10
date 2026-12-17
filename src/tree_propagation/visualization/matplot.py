@@ -12,14 +12,14 @@ from tree_propagation.models import ForestSnapshot, SeedShadowResult
 from tree_propagation.types import DispersalType
 from tree_propagation.visualization.common import (
     SPECIES_COLORS,
-    forest_heatmap_rgb,
-    forest_snapshot_grids,
-    species_share_series,
     compass_label_positions,
     compute_exponential_pdf_curve,
     compute_plot_extent,
     compute_sector_boundary_endpoints,
     exp_pdf_label,
+    forest_heatmap_rgb,
+    forest_snapshot_grids,
+    species_share_series,
     thin_forest_history,
 )
 

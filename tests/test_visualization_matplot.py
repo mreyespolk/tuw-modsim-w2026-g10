@@ -12,7 +12,6 @@ from tree_propagation.models import ForestSnapshot, TreeSnapshot  # noqa: E402
 from tree_propagation.visualization import matplot as vmpl  # noqa: E402
 from tree_propagation.visualization.common import SPECIES_COLORS  # noqa: E402
 
-
 # Animations here are built and inspected but never saved.
 pytestmark = pytest.mark.filterwarnings("ignore:Animation was deleted without rendering")
 

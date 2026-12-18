@@ -164,3 +164,6 @@ class ForestYearStatistics:
     births: int
     deaths: int
     population: int
+    seeds_outside: int = 0  # seeds that landed outside the grid and were lost
+    seeds_produced_by_species: dict[str, int] = field(default_factory=dict)
+    seeds_outside_by_species: dict[str, int] = field(default_factory=dict)  # species without lost seeds omitted

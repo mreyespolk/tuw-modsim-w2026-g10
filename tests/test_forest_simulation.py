@@ -255,3 +255,41 @@ def test_simulation_reproducibility(
         return simulation.run()
 
     assert run(42) == run(42)
+
+def test_step_counts_seeds_landing_outside_the_grid(
+    tree_species_config: dict[str, SpeciesConfig],
+):
+    ahorn, buche = tree_species_config["Ahorn"], tree_species_config["Buche"]
+    simulation = ForestSimulation(
+        forest=ForestGrid(10, 10),  # 50 m × 50 m
+        params=ForestSimulationParams(num_years=1),
+        rng=np.random.default_rng(0),
+    )
+
+    seeds = SeedBatch.from_seeds([
+        Seed(ahorn, x=2, y=2),       # inside
+        Seed(ahorn, x=-1, y=2),      # west of the grid
+        Seed(buche, x=20, y=60),     # north of the grid
+        Seed(buche, x=20, y=20),     # inside
+    ])
+
+    with patch.object(simulation, "_produce_and_disperse_seeds", return_value=seeds):
+        statistics = simulation.step()
+
+    assert statistics.seeds_produced == 4
+    assert statistics.seeds_outside == 2
+    assert statistics.seeds_produced_by_species == {"Ahorn": 2, "Buche": 2}
+    assert statistics.seeds_outside_by_species == {"Ahorn": 1, "Buche": 1}
+
+
+def test_step_without_seeds_counts_nothing_outside():
+    simulation = ForestSimulation(
+        forest=ForestGrid(10, 10),
+        params=ForestSimulationParams(num_years=1),
+    )
+
+    statistics = simulation.step()
+
+    assert statistics.seeds_outside == 0
+    assert statistics.seeds_produced_by_species == {}
+    assert statistics.seeds_outside_by_species == {}

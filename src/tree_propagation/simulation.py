@@ -281,6 +281,9 @@ class ForestSimulation:
 
         seeds = self._produce_and_disperse_seeds()
 
+        rows, cols = self.forest.positions_to_cells(seeds.x, seeds.y)
+        outside = ~self.forest.in_bounds_mask(rows, cols)
+
         newborns = self._establish_seeds(seeds)
 
         self._grow_trees()
@@ -295,6 +298,9 @@ class ForestSimulation:
             births=len(newborns),
             deaths=deaths,
             population=len(self.forest),
+            seeds_outside=int(np.count_nonzero(outside)),
+            seeds_produced_by_species=seeds.species_counts(),
+            seeds_outside_by_species=seeds.species_counts(outside),
         )
 
         self.statistics.append(statistics)

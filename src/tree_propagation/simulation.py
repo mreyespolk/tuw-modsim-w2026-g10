@@ -1,8 +1,9 @@
 import multiprocessing
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import partial
+from typing import TypeVar
 
 import numpy as np
 
@@ -331,6 +332,7 @@ class ForestSimulation:
 # on every platform (forking a process that runs numpy threads can deadlock).
 
 ForestFactory = Callable[[np.random.Generator], ForestGrid]
+SettingKey = TypeVar("SettingKey", bound=Hashable)
 
 
 @dataclass(frozen=True)
@@ -381,6 +383,75 @@ def run_single(
     return tracker
 
 
+def _run_job(
+    forest_factory: ForestFactory,
+    num_years: int,
+    species_names: tuple[str, ...],
+    job: tuple[EnvironmentState, int],
+) -> RunMetricsTracker:
+    """One (environment, seed) job of a sweep; module-level so worker processes can unpickle it."""
+
+    environment_state, seed = job
+    return run_single(forest_factory, seed, num_years, species_names, environment_state)
+
+
+def run_monte_carlo_sweep(
+    forest_factory: ForestFactory,
+    environments: Mapping[SettingKey, EnvironmentState],
+    seeds: Iterable[int],
+    num_years: int,
+    species_names: Sequence[str],
+    workers: int = 1,
+    progress: Callable[[int, int], None] | None = None,
+) -> dict[SettingKey, MonteCarloMetricsTracker]:
+    """
+    Monte Carlo runs for several parameter settings: every seed under every environment.
+
+    `environments` maps a key of your choice (e.g. ``(s, beta)``) to the environment of that
+    setting; the result maps the same keys to the runs of that setting, in seed order. All runs of
+    all settings share one pool of `workers` processes, so no worker idles while a setting finishes.
+    Each run depends only on its environment and seed, so the result is the same for any number of
+    workers. `progress(done, total)` is called after each finished run.
+    """
+
+    seeds = list(seeds)
+    if not seeds:
+        raise ValueError("At least one seed is required.")
+    if not environments:
+        raise ValueError("At least one parameter setting is required.")
+    if workers < 1:
+        raise ValueError("workers must be at least 1.")
+
+    species_names = tuple(species_names)
+    keys = [key for key in environments for _ in seeds]
+    jobs = [(environment, seed) for environment in environments.values() for seed in seeds]
+    run = partial(_run_job, forest_factory, num_years, species_names)
+
+    def collect(results: Iterable[RunMetricsTracker]) -> list[RunMetricsTracker]:
+        collected = []
+        for tracker in results:
+            collected.append(tracker)
+            if progress is not None:
+                progress(len(collected), len(jobs))
+        return collected
+
+    if workers == 1:
+        runs = collect(map(run, jobs))
+    else:
+        with ProcessPoolExecutor(
+            max_workers=min(workers, len(jobs)),
+            mp_context=multiprocessing.get_context("spawn"),
+        ) as executor:
+            runs = collect(executor.map(run, jobs))
+
+    sweep: dict[SettingKey, MonteCarloMetricsTracker] = {}
+    for key, (_, seed), tracker in zip(keys, jobs, runs, strict=True):
+        if key not in sweep:
+            sweep[key] = MonteCarloMetricsTracker(species_names, tracker.capacity)
+        sweep[key].add_run(tracker, seed=seed)
+    return sweep
+
+
 def run_monte_carlo(
     forest_factory: ForestFactory,
     seeds: Iterable[int],
@@ -390,37 +461,11 @@ def run_monte_carlo(
     workers: int = 1,
 ) -> MonteCarloMetricsTracker:
     """
-    Independent runs, one per seed, aggregated in seed order.
-
-    With ``workers > 1`` the runs execute in that many worker processes. Each run depends only on
-    its own seed, so the result is the same for any number of workers.
+    Independent runs, one per seed, aggregated in seed order: `run_monte_carlo_sweep` for a single
+    parameter setting.
     """
 
-    seeds = list(seeds)
-    if not seeds:
-        raise ValueError("At least one seed is required.")
-    if workers < 1:
-        raise ValueError("workers must be at least 1.")
-
-    run = partial(
-        run_single,
-        forest_factory,
-        num_years=num_years,
-        species_names=tuple(species_names),
-        environment_state=environment_state,
+    sweep = run_monte_carlo_sweep(
+        forest_factory, {None: environment_state}, seeds, num_years, species_names, workers=workers,
     )
-
-    if workers == 1:
-        runs = [run(seed) for seed in seeds]
-    else:
-        with ProcessPoolExecutor(
-            max_workers=min(workers, len(seeds)),
-            mp_context=multiprocessing.get_context("spawn"),
-        ) as executor:
-            runs = list(executor.map(run, seeds))
-
-    capacity = runs[0].capacity
-    monte_carlo = MonteCarloMetricsTracker(species_names, capacity)
-    for seed, tracker in zip(seeds, runs, strict=True):
-        monte_carlo.add_run(tracker, seed=seed)
-    return monte_carlo
+    return sweep[None]

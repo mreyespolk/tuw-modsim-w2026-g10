@@ -13,6 +13,7 @@ from tree_propagation.simulation import (
     ForestSimulationParams,
     RandomForestFactory,
     run_monte_carlo,
+    run_monte_carlo_sweep,
     run_single,
 )
 from tree_propagation.species_config import SpeciesConfig
@@ -355,3 +356,29 @@ def test_run_monte_carlo_validates_arguments(factory: RandomForestFactory, speci
         run_monte_carlo(factory, seeds=[], num_years=MC_YEARS, species_names=species_names)
     with pytest.raises(ValueError, match="workers"):
         run_monte_carlo(factory, seeds=[1], num_years=MC_YEARS, species_names=species_names, workers=0)
+
+
+def test_run_monte_carlo_sweep_matches_single_settings(factory: RandomForestFactory, species_names):
+    environments = {
+        ("calm", 0.0): EnvironmentState(wind_strength=2, shade_mortality=0.0),
+        ("windy", 1.0): EnvironmentState(wind_strength=30, shade_mortality=1.0),
+    }
+    calls = []
+
+    sweep = run_monte_carlo_sweep(
+        factory, environments, seeds=[5, 6], num_years=MC_YEARS, species_names=species_names,
+        workers=2, progress=lambda done, total: calls.append((done, total)),
+    )
+
+    assert list(sweep) == list(environments)
+    assert calls == [(1, 4), (2, 4), (3, 4), (4, 4)]
+    for key, environment in environments.items():
+        single = run_monte_carlo(factory, [5, 6], MC_YEARS, species_names, environment)
+        assert sweep[key].seeds == [5, 6]
+        for a, b in zip(sweep[key].runs, single.runs, strict=True):
+            np.testing.assert_array_equal(a.species_counts, b.species_counts)
+
+
+def test_run_monte_carlo_sweep_validates_arguments(factory: RandomForestFactory, species_names):
+    with pytest.raises(ValueError, match="setting"):
+        run_monte_carlo_sweep(factory, {}, seeds=[1], num_years=MC_YEARS, species_names=species_names)

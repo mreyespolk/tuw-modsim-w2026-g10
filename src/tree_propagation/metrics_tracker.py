@@ -6,6 +6,7 @@ Per-year forest metrics for one run, and their aggregation over Monte Carlo runs
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -13,6 +14,35 @@ import pandas as pd
 from tree_propagation.models import ForestSnapshot
 
 DEFAULT_QUANTILES = (0.05, 0.5, 0.95)
+DEFAULT_CONFIDENCE = 0.95
+TIE_LABEL = "tie"  # winner label when several species share the largest count
+EMPTY_LABEL = "none"  # winner label for an empty forest
+
+
+def wilson_interval(successes: int, trials: int, confidence: float = DEFAULT_CONFIDENCE) -> tuple[float, float]:
+    """
+    Wilson score confidence interval for a binomial proportion `successes / trials`.
+
+    Unlike the normal approximation it stays inside [0, 1] and is reliable for few trials and
+    proportions near 0 or 1.
+    """
+
+    if trials <= 0:
+        raise ValueError("trials must be positive.")
+    if not 0 <= successes <= trials:
+        raise ValueError("successes must be between 0 and trials.")
+    if not 0 < confidence < 1:
+        raise ValueError("confidence must be in (0, 1).")
+
+    z = NormalDist().inv_cdf(0.5 + confidence / 2)
+    p = successes / trials
+    denominator = 1 + z**2 / trials
+    centre = (p + z**2 / (2 * trials)) / denominator
+    half_width = z / denominator * np.sqrt(p * (1 - p) / trials + z**2 / (4 * trials**2))
+    # the bounds are exactly 0 / 1 at the extremes; pin them against floating-point round-off
+    low = 0.0 if successes == 0 else max(0.0, centre - half_width)
+    high = 1.0 if successes == trials else min(1.0, centre + half_width)
+    return float(low), float(high)
 
 
 @dataclass(frozen=True)
@@ -304,3 +334,46 @@ class MonteCarloMetricsTracker:
             "std_year": years.std(ddof=1),
             "median_year": years.median(),
         })
+
+    # --- winners ----------------------------------------------------------------------
+
+    def winners(self, year: int) -> pd.Series:
+        """
+        Winning species of every run at `year`: the species with the most trees.
+
+        A run where several species share the largest count is labelled `TIE_LABEL`, an empty
+        forest `EMPTY_LABEL`. Indexed by seed, in run order.
+        """
+
+        idx = np.flatnonzero(self.years == year)
+        if idx.size == 0:
+            raise KeyError(f"Year {year} was not recorded.")
+
+        counts = self._stack("species_counts")[:, idx[0], :]  # (num_runs, num_species)
+        top = counts.max(axis=1, keepdims=True)
+        labels = []
+        for row, best in zip(counts, top[:, 0], strict=True):
+            leaders = np.flatnonzero(row == best)
+            if best == 0:
+                labels.append(EMPTY_LABEL)
+            elif leaders.size > 1:
+                labels.append(TIE_LABEL)
+            else:
+                labels.append(self.species_names[leaders[0]])
+        return pd.Series(labels, index=pd.Index(self.seeds, name="seed"), name=f"winner_{year}")
+
+    def win_probabilities(self, year: int, confidence: float = DEFAULT_CONFIDENCE) -> pd.DataFrame:
+        """
+        Per species: number of runs won at `year`, the win probability and its Wilson confidence
+        interval. Ties and empty forests count as a win for no species, so the probabilities may
+        sum to less than one.
+        """
+
+        winners = self.winners(year)
+        runs = len(winners)
+        rows = []
+        for name in self.species_names:
+            wins = int((winners == name).sum())
+            low, high = wilson_interval(wins, runs, confidence)
+            rows.append({"wins": wins, "runs": runs, "probability": wins / runs, "ci_low": low, "ci_high": high})
+        return pd.DataFrame(rows, index=pd.Index(self.species_names, name="species"))

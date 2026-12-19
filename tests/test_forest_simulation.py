@@ -1,14 +1,19 @@
+import pickle
 from unittest.mock import Mock, patch
 
 import numpy as np
+import pytest
 
 from tree_propagation.agent import TreeAgent
-from tree_propagation.environment import EnvironmentState
+from tree_propagation.environment import DEFAULT_ENVIRONMENT_STATE, EnvironmentState
 from tree_propagation.establishment import Seed, SeedBatch
 from tree_propagation.forest import ForestGrid
 from tree_propagation.simulation import (
     ForestSimulation,
     ForestSimulationParams,
+    RandomForestFactory,
+    run_monte_carlo,
+    run_single,
 )
 from tree_propagation.species_config import SpeciesConfig
 
@@ -293,3 +298,60 @@ def test_step_without_seeds_counts_nothing_outside():
     assert statistics.seeds_outside == 0
     assert statistics.seeds_produced_by_species == {}
     assert statistics.seeds_outside_by_species == {}
+
+
+# region Monte Carlo runner
+
+MC_YEARS = 5
+
+
+@pytest.fixture
+def factory(tree_species_config: dict[str, SpeciesConfig]) -> RandomForestFactory:
+    return RandomForestFactory(rows=10, cols=12, num_trees=20, configs=tree_species_config)
+
+
+@pytest.fixture
+def species_names(tree_species_config: dict[str, SpeciesConfig]) -> tuple[str, ...]:
+    return tuple(tree_species_config)
+
+
+def test_random_forest_factory_builds_forest_and_is_picklable(factory: RandomForestFactory):
+    forest = factory(np.random.default_rng(0))
+
+    assert (forest.rows, forest.cols) == (10, 12)
+    assert len(forest) == 20
+    assert pickle.loads(pickle.dumps(factory)) == factory
+
+
+def test_run_single_matches_a_plain_simulation(factory: RandomForestFactory, species_names):
+    tracker = run_single(factory, seed=3, num_years=MC_YEARS, species_names=species_names)
+
+    rng = np.random.default_rng(3)
+    simulation = ForestSimulation(
+        forest=factory(rng),
+        params=ForestSimulationParams(environment_state=DEFAULT_ENVIRONMENT_STATE, num_years=MC_YEARS, seed=3),
+        rng=rng,
+    )
+    history = simulation.run()
+
+    np.testing.assert_array_equal(tracker.years, np.arange(MC_YEARS + 1))
+    assert tracker.capacity == 120
+    expected = [[snapshot.species_counts.get(name, 0) for name in species_names] for snapshot in history]
+    np.testing.assert_array_equal(tracker.species_counts, expected)
+
+
+def test_run_monte_carlo_is_independent_of_worker_count(factory: RandomForestFactory, species_names):
+    serial = run_monte_carlo(factory, seeds=[5, 6, 7], num_years=MC_YEARS, species_names=species_names)
+    parallel = run_monte_carlo(factory, seeds=[5, 6, 7], num_years=MC_YEARS, species_names=species_names, workers=2)
+
+    assert len(serial) == len(parallel) == 3
+    assert serial.seeds == parallel.seeds == [5, 6, 7]
+    for a, b in zip(serial.runs, parallel.runs, strict=True):
+        np.testing.assert_array_equal(a.species_counts, b.species_counts)
+
+
+def test_run_monte_carlo_validates_arguments(factory: RandomForestFactory, species_names):
+    with pytest.raises(ValueError, match="seed"):
+        run_monte_carlo(factory, seeds=[], num_years=MC_YEARS, species_names=species_names)
+    with pytest.raises(ValueError, match="workers"):
+        run_monte_carlo(factory, seeds=[1], num_years=MC_YEARS, species_names=species_names, workers=0)

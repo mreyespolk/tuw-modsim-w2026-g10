@@ -1,5 +1,8 @@
-from collections.abc import Sequence
+import multiprocessing
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 
@@ -9,7 +12,8 @@ from tree_propagation.consts import DEFAULT_HEIGHT_CLASS, DEFAULT_RANDOM_SEED
 from tree_propagation.dispersal import compute_mean_dispersal_distance, sample_dispersal_offsets
 from tree_propagation.environment import DEFAULT_ENVIRONMENT_STATE, EnvironmentState
 from tree_propagation.establishment import SeedBatch, establish_seeds
-from tree_propagation.forest import ForestGrid
+from tree_propagation.forest import DEFAULT_CELL_SIZE, ForestGrid
+from tree_propagation.metrics_tracker import MonteCarloMetricsTracker, RunMetricsTracker
 from tree_propagation.models import (
     DispersalHistory,
     ForestSnapshot,
@@ -315,3 +319,108 @@ class ForestSimulation:
             self.step()
 
         return tuple(self.history)
+
+
+# ===== Monte Carlo runner ===== #
+# Independent forest runs (one seed each), optionally in parallel worker processes, collected into a
+# `MonteCarloMetricsTracker`. Initial forests are built by a *forest factory*: a callable
+# ``factory(rng) -> ForestGrid`` called with the run's generator, so the initial configuration and the
+# dynamics share one random stream per seed. For parallel runs the factory must be picklable (a
+# module-level function, a `functools.partial` of one, or a dataclass such as `RandomForestFactory`);
+# lambdas and functions defined in a notebook do not work, because workers are started with ``spawn``
+# on every platform (forking a process that runs numpy threads can deadlock).
+
+ForestFactory = Callable[[np.random.Generator], ForestGrid]
+
+
+@dataclass(frozen=True)
+class RandomForestFactory:
+    """Picklable factory for a random initial forest (`ForestGrid.random`), as in Tasks 2–4."""
+
+    rows: int
+    cols: int
+    num_trees: int
+    configs: Mapping[str, SpeciesConfig]
+    cell_size: float = DEFAULT_CELL_SIZE
+
+    def __call__(self, rng: np.random.Generator) -> ForestGrid:
+        return ForestGrid.random(self.rows, self.cols, self.num_trees, self.configs, rng, self.cell_size)
+
+
+def run_single(
+    forest_factory: ForestFactory,
+    seed: int,
+    num_years: int,
+    species_names: Sequence[str],
+    environment_state: EnvironmentState = DEFAULT_ENVIRONMENT_STATE,
+) -> RunMetricsTracker:
+    """
+    One run: build the initial forest with `seed`, simulate `num_years` and record every year.
+
+    Only the per-year species counts are kept; the simulation's snapshots are discarded as soon as
+    they are recorded, so memory does not grow with the number of years.
+    """
+
+    rng = np.random.default_rng(seed)
+    forest = forest_factory(rng)
+    simulation = ForestSimulation(
+        forest=forest,
+        params=ForestSimulationParams(environment_state=environment_state, num_years=num_years, seed=seed),
+        rng=rng,
+    )
+
+    tracker = RunMetricsTracker(species_names, capacity=forest.rows * forest.cols)
+    tracker.record(simulation.history[-1])
+    simulation.history.clear()
+
+    while simulation.current_year < num_years:
+        simulation.step()
+        tracker.record(simulation.history[-1])
+        simulation.history.clear()
+
+    return tracker
+
+
+def run_monte_carlo(
+    forest_factory: ForestFactory,
+    seeds: Iterable[int],
+    num_years: int,
+    species_names: Sequence[str],
+    environment_state: EnvironmentState = DEFAULT_ENVIRONMENT_STATE,
+    workers: int = 1,
+) -> MonteCarloMetricsTracker:
+    """
+    Independent runs, one per seed, aggregated in seed order.
+
+    With ``workers > 1`` the runs execute in that many worker processes. Each run depends only on
+    its own seed, so the result is the same for any number of workers.
+    """
+
+    seeds = list(seeds)
+    if not seeds:
+        raise ValueError("At least one seed is required.")
+    if workers < 1:
+        raise ValueError("workers must be at least 1.")
+
+    run = partial(
+        run_single,
+        forest_factory,
+        num_years=num_years,
+        species_names=tuple(species_names),
+        environment_state=environment_state,
+    )
+
+    if workers == 1:
+        runs = [run(seed) for seed in seeds]
+    else:
+        with ProcessPoolExecutor(
+            max_workers=min(workers, len(seeds)),
+            mp_context=multiprocessing.get_context("spawn"),
+        ) as executor:
+            runs = list(executor.map(run, seeds))
+
+    capacity = runs[0].capacity
+    monte_carlo = MonteCarloMetricsTracker(species_names, capacity)
+    for seed, tracker in zip(seeds, runs, strict=True):
+        monte_carlo.add_run(tracker, seed=seed)
+    return monte_carlo

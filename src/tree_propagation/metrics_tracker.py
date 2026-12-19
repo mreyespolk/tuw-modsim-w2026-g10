@@ -121,6 +121,35 @@ class RunMetricsTracker:
             tracker.record(snapshot)
         return tracker
 
+    @classmethod
+    def from_counts(
+        cls,
+        species_names: Sequence[str],
+        capacity: int,
+        years: Sequence[int],
+        counts: np.ndarray,
+    ) -> "RunMetricsTracker":
+        """
+        Rebuild a tracker from stored data: `counts` has shape (len(years), len(species_names)), in
+        the order of `species_names`. Inverse of reading `years` and `species_counts`.
+        """
+
+        counts = np.asarray(counts)
+        years = [int(year) for year in years]
+        if counts.shape != (len(years), len(species_names)):
+            raise ValueError(f"counts must have shape ({len(years)}, {len(species_names)}), not {counts.shape}.")
+        if np.any(counts < 0) or not np.array_equal(counts, np.round(counts)):
+            raise ValueError("counts must be non-negative integers.")
+        if any(later <= earlier for earlier, later in zip(years, years[1:], strict=False)):
+            raise ValueError("years must be strictly increasing.")
+        if np.any(counts.sum(axis=1) > capacity):
+            raise ValueError("A year has more trees than the grid has cells.")
+
+        tracker = cls(species_names, capacity)
+        tracker._years = years
+        tracker._counts = counts.astype(np.int64).tolist()
+        return tracker
+
     def record(self, snapshot: ForestSnapshot) -> None:
         """
         

@@ -254,3 +254,31 @@ def test_edge_interior_summary_of_empty_forest():
 
     assert (summary[["edge_cover", "interior_cover"]] == 0).all().all()
     assert summary[["edge_share", "interior_share"]].isna().all().all()
+
+
+# region from_counts
+
+
+def test_run_tracker_from_counts_round_trips():
+    original = run(snapshot(0, Pappel=3), snapshot(5, Ahorn=5, Pappel=2))
+
+    rebuilt = RunMetricsTracker.from_counts(SPECIES, CAPACITY, original.years, original.species_counts)
+
+    np.testing.assert_array_equal(rebuilt.years, [0, 5])
+    np.testing.assert_array_equal(rebuilt.species_counts, original.species_counts)
+    assert rebuilt.at(5) == original.at(5)
+
+
+@pytest.mark.parametrize(
+    ("years", "counts", "message"),
+    [
+        ([0, 1], [[1, 0, 0]], "shape"),
+        ([0], [[-1, 0, 0]], "non-negative"),
+        ([0], [[0.5, 0, 0]], "non-negative"),
+        ([1, 1], [[0, 0, 0], [0, 0, 0]], "increasing"),
+        ([0], [[CAPACITY, 1, 0]], "more trees"),
+    ],
+)
+def test_run_tracker_from_counts_validates(years, counts, message):
+    with pytest.raises(ValueError, match=message):
+        RunMetricsTracker.from_counts(SPECIES, CAPACITY, years, np.array(counts))

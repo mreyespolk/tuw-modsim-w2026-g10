@@ -1,0 +1,17 @@
+year,parameter,from,to,wind_strength,shade_mortality,winner_from,winner_to,winner_from_p_before,winner_from_p_after,winner_to_p_before,winner_to_p_after,significant
+50,wind_strength,5.0,10.0,,0.0,Pappel,Ahorn,0.9375,0.3125,0.0625,0.4375,True
+50,wind_strength,10.0,20.0,,0.15,Pappel,Ahorn,0.625,0.0,0.375,0.75,True
+50,wind_strength,20.0,30.0,,0.15,Ahorn,tie,0.75,0.5,,,False
+50,wind_strength,5.0,10.0,,0.3,Pappel,Ahorn,1.0,0.375,0.0,0.625,True
+50,wind_strength,5.0,10.0,,0.6,Pappel,Ahorn,0.9375,0.125,0.0625,0.875,True
+50,wind_strength,5.0,10.0,,1.0,Pappel,Ahorn,0.9375,0.0625,0.0625,0.9375,True
+50,shade_mortality,0.0,0.15,10.0,,Ahorn,Pappel,0.4375,0.375,0.3125,0.625,False
+50,shade_mortality,0.15,0.3,10.0,,Pappel,Ahorn,0.625,0.375,0.375,0.625,False
+50,shade_mortality,0.0,0.15,30.0,,Ahorn,tie,0.375,0.5,,,False
+50,shade_mortality,0.15,0.3,30.0,,tie,Ahorn,,,0.5,0.5625,False
+250,wind_strength,2.0,5.0,,0.0,Platane,Ahorn,0.4375,0.0,0.25,0.875,True
+250,wind_strength,2.0,5.0,,0.3,Buche,Ahorn,0.8125,0.0,0.1875,1.0,True
+250,wind_strength,2.0,5.0,,0.6,Buche,Ahorn,0.9375,0.0,0.0625,1.0,True
+250,wind_strength,2.0,5.0,,1.0,Buche,Ahorn,1.0,0.125,0.0,0.875,True
+250,shade_mortality,0.0,0.15,2.0,,Platane,Ahorn,0.4375,0.0,0.25,0.625,True
+250,shade_mortality,0.15,0.3,2.0,,Ahorn,Buche,0.625,0.1875,0.1875,0.8125,True

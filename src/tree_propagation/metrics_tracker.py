@@ -11,6 +11,7 @@ from statistics import NormalDist
 import numpy as np
 import pandas as pd
 
+from tree_propagation.forest import ForestGrid
 from tree_propagation.models import ForestSnapshot
 
 DEFAULT_QUANTILES = (0.05, 0.5, 0.95)
@@ -485,3 +486,76 @@ def winner_changes(win_table: pd.DataFrame, parameter_names: Sequence[str]) -> p
         "winner_from_p_before", "winner_from_p_after", "winner_to_p_before", "winner_to_p_after", "significant",
     ]
     return pd.DataFrame(rows, columns=columns)
+
+
+# --- edge effects -------------------------------------------------------------------------
+# Seeds that land outside the grid are lost, and cells outside the grid cast no shade. Both act
+# most strongly near the border, so the composition there can differ from the interior.
+
+
+def edge_distance_counts(
+    snapshot: ForestSnapshot,
+    grid: ForestGrid,
+    species_names: Sequence[str],
+) -> pd.DataFrame:
+    """
+    Trees per species by distance to the grid edge, in cells (0 = cells on the border).
+
+    `grid` gives the geometry (rows, cols, cell size); tree positions are mapped to cells exactly
+    as in the simulation. Index `distance`; column `cells` is the number of grid cells at that
+    distance, then one count column per species.
+    """
+
+    unknown = set(snapshot.species_counts) - set(species_names)
+    if unknown:
+        raise ValueError(f"Unknown species in snapshot: {sorted(unknown)}")
+
+    rows_idx = np.arange(grid.rows)[:, None]
+    cols_idx = np.arange(grid.cols)[None, :]
+    distance = np.minimum(
+        np.minimum(rows_idx, grid.rows - 1 - rows_idx),
+        np.minimum(cols_idx, grid.cols - 1 - cols_idx),
+    )
+    num_distances = int(distance.max()) + 1
+
+    frame = pd.DataFrame(
+        {"cells": np.bincount(distance.ravel(), minlength=num_distances)},
+        index=pd.RangeIndex(num_distances, name="distance"),
+    )
+
+    xs = np.array([tree.x for tree in snapshot.trees], dtype=float)
+    ys = np.array([tree.y for tree in snapshot.trees], dtype=float)
+    rows, cols = grid.positions_to_cells(xs, ys)
+    if not grid.in_bounds_mask(rows, cols).all():
+        raise ValueError("Snapshot has trees outside the grid.")
+
+    tree_distance = distance[rows, cols]
+    species = np.array([tree.species for tree in snapshot.trees], dtype=object)
+    for name in species_names:
+        frame[name] = np.bincount(tree_distance[species == name], minlength=num_distances)
+    return frame
+
+
+def edge_interior_summary(distance_counts: pd.DataFrame, band: int) -> pd.DataFrame:
+    """
+    Compare the edge zone (distance to the edge < `band` cells) with the interior.
+
+    Per species: `*_cover` is the share of the zone's cells the species holds, `*_share` its share
+    of the zone's trees (NaN if the zone has no trees). Takes the output of `edge_distance_counts`.
+    """
+
+    max_distance = int(distance_counts.index.max())
+    if not 1 <= band <= max_distance:
+        raise ValueError(f"band must be between 1 and {max_distance} cells, so both zones have cells.")
+
+    is_edge = distance_counts.index < band
+    species = distance_counts.columns.drop("cells")
+    zones = {"edge": distance_counts[is_edge].sum(), "interior": distance_counts[~is_edge].sum()}
+
+    result = {}
+    for zone, totals in zones.items():
+        counts = totals[species]
+        trees = counts.sum()
+        result[f"{zone}_cover"] = counts / totals["cells"]
+        result[f"{zone}_share"] = counts / trees if trees else counts * np.nan
+    return pd.DataFrame(result).rename_axis("species")

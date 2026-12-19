@@ -1,11 +1,14 @@
 import numpy as np
 import pytest
 
+from tree_propagation.forest import ForestGrid
 from tree_propagation.metrics_tracker import (
     EMPTY_LABEL,
     TIE_LABEL,
     MonteCarloMetricsTracker,
     RunMetricsTracker,
+    edge_distance_counts,
+    edge_interior_summary,
     most_likely_winners,
     sweep_win_table,
     wilson_interval,
@@ -181,3 +184,73 @@ def test_winner_changes_empty_when_the_winner_never_changes():
 
     assert changes.empty
     assert "significant" in changes.columns
+
+
+# region edge effects
+
+# 5 × 6 grid of 5 m cells. Distance to the edge per row: 0 1 2 1 0, per column: 0 1 2 2 1 0,
+# so 18 border cells (distance 0), 10 at distance 1 and 2 at distance 2.
+EDGE_GRID = ForestGrid(5, 6, 5.0)
+
+
+def tree_at(species: str, x: float, y: float) -> TreeSnapshot:
+    return TreeSnapshot(species=species, age=1, height_class=0, x=x, y=y)
+
+
+@pytest.fixture
+def edge_snapshot() -> ForestSnapshot:
+    return ForestSnapshot(year=0, trees=(
+        tree_at("Ahorn", 2, 2),     # cell (0, 0), distance 0
+        tree_at("Pappel", 27, 22),  # cell (4, 5), distance 0
+        tree_at("Pappel", 7, 7),    # cell (1, 1), distance 1
+        tree_at("Ahorn", 12, 12),   # cell (2, 2), distance 2
+    ))
+
+
+def test_edge_distance_counts(edge_snapshot):
+    counts = edge_distance_counts(edge_snapshot, EDGE_GRID, SPECIES)
+
+    assert counts.index.tolist() == [0, 1, 2]
+    assert counts["cells"].tolist() == [18, 10, 2]
+    assert counts["Ahorn"].tolist() == [1, 0, 1]
+    assert counts["Pappel"].tolist() == [1, 1, 0]
+    assert counts["Buche"].tolist() == [0, 0, 0]
+
+
+def test_edge_distance_counts_rejects_trees_outside_and_unknown_species():
+    with pytest.raises(ValueError, match="outside"):
+        edge_distance_counts(ForestSnapshot(0, (tree_at("Ahorn", -1, 2),)), EDGE_GRID, SPECIES)
+    with pytest.raises(ValueError, match="Unknown species"):
+        edge_distance_counts(ForestSnapshot(0, (tree_at("Linde", 2, 2),)), EDGE_GRID, SPECIES)
+
+
+def test_edge_interior_summary(edge_snapshot):
+    counts = edge_distance_counts(edge_snapshot, EDGE_GRID, SPECIES)
+
+    one = edge_interior_summary(counts, band=1)  # edge: 18 cells, interior: 12 cells
+    assert one.index.tolist() == list(SPECIES)
+    assert one.loc["Ahorn", "edge_cover"] == pytest.approx(1 / 18)
+    assert one.loc["Ahorn", "interior_cover"] == pytest.approx(1 / 12)
+    assert one.loc["Pappel", "edge_share"] == 0.5
+    assert one.loc["Buche", "interior_share"] == 0.0
+
+    two = edge_interior_summary(counts, band=2)  # edge: 28 cells, interior: the 2 central cells
+    assert two.loc["Pappel", "edge_share"] == pytest.approx(2 / 3)
+    assert two.loc["Ahorn", "interior_share"] == 1.0
+    assert two.loc["Ahorn", "interior_cover"] == 0.5
+
+
+@pytest.mark.parametrize("band", [0, 3])
+def test_edge_interior_summary_needs_both_zones(edge_snapshot, band):
+    counts = edge_distance_counts(edge_snapshot, EDGE_GRID, SPECIES)
+
+    with pytest.raises(ValueError, match="band"):
+        edge_interior_summary(counts, band)
+
+
+def test_edge_interior_summary_of_empty_forest():
+    counts = edge_distance_counts(ForestSnapshot(0, ()), EDGE_GRID, SPECIES)
+    summary = edge_interior_summary(counts, band=1)
+
+    assert (summary[["edge_cover", "interior_cover"]] == 0).all().all()
+    assert summary[["edge_share", "interior_share"]].isna().all().all()

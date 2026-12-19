@@ -4,7 +4,7 @@ Per-year forest metrics for one run, and their aggregation over Monte Carlo runs
 
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from statistics import NormalDist
 
@@ -377,3 +377,111 @@ class MonteCarloMetricsTracker:
             low, high = wilson_interval(wins, runs, confidence)
             rows.append({"wins": wins, "runs": runs, "probability": wins / runs, "ci_low": low, "ci_high": high})
         return pd.DataFrame(rows, index=pd.Index(self.species_names, name="species"))
+
+
+# --- parameter sweeps ---------------------------------------------------------------------
+# A sweep maps parameter settings (tuples of values, one per parameter name) to the Monte Carlo
+# result at that setting. These functions compare the winners between settings.
+
+WIN_COLUMNS = ("wins", "runs", "probability", "ci_low", "ci_high")
+
+
+def sweep_win_table(
+    trackers: Mapping[tuple[float, ...], MonteCarloMetricsTracker],
+    parameter_names: Sequence[str],
+    year: int,
+    confidence: float = DEFAULT_CONFIDENCE,
+) -> pd.DataFrame:
+    """
+    Long table of win probabilities at `year` over a sweep: one row per (parameter setting, species),
+    with one column per parameter, `species` and the columns of `win_probabilities`.
+    """
+
+    if not trackers:
+        raise ValueError("The sweep has no parameter settings.")
+
+    frames = []
+    for point, monte_carlo in trackers.items():
+        if len(point) != len(parameter_names):
+            raise ValueError(f"Setting {point} does not match parameters {tuple(parameter_names)}.")
+        frame = monte_carlo.win_probabilities(year, confidence).reset_index()
+        for name, value in zip(parameter_names, point, strict=True):
+            frame.insert(len(frame.columns) - len(WIN_COLUMNS) - 1, name, value)
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True)
+
+
+def most_likely_winners(win_table: pd.DataFrame, parameter_names: Sequence[str]) -> pd.DataFrame:
+    """
+    Per parameter setting: the species with the highest win probability (`TIE_LABEL` if several share
+    it, `EMPTY_LABEL` if no species won any run) and that probability.
+    """
+
+    rows = []
+    for point, group in win_table.groupby(list(parameter_names), sort=True):
+        point = point if isinstance(point, tuple) else (point,)
+        best = group["probability"].max()
+        leaders = group.loc[group["probability"] == best, "species"].tolist()
+        if best == 0:
+            winner = EMPTY_LABEL
+        elif len(leaders) > 1:
+            winner = TIE_LABEL
+        else:
+            winner = leaders[0]
+        rows.append({**dict(zip(parameter_names, point, strict=True)), "winner": winner, "probability": best})
+    return pd.DataFrame(rows)
+
+
+def _intervals_disjoint(a: pd.Series, b: pd.Series) -> bool:
+    return bool(a["ci_high"] < b["ci_low"] or b["ci_high"] < a["ci_low"])
+
+
+def winner_changes(win_table: pd.DataFrame, parameter_names: Sequence[str]) -> pd.DataFrame:
+    """
+    Pairs of neighbouring parameter settings whose most likely winner differs.
+
+    Neighbours differ in one parameter (`parameter`) by one step between consecutive swept values
+    (`from` → `to`), with all other parameters equal (their values are in their own columns; the
+    column of the varied parameter itself is NaN, as its values are in `from` / `to`). For
+    the old and the new winner, `*_p_before` / `*_p_after` are its win probabilities at the two
+    settings. A change is `significant` if, for at least one of the two species, the confidence
+    intervals at the two settings do not overlap, i.e. the switch is unlikely to be just random
+    variation between runs.
+    """
+
+    names = list(parameter_names)
+    winners = most_likely_winners(win_table, names)
+    by_point = win_table.set_index([*names, "species"])
+
+    rows = []
+    for axis in names:
+        others = [name for name in names if name != axis]
+        groups = winners.groupby(others, sort=True) if others else [((), winners)]
+        for _, group in groups:
+            group = group.sort_values(axis)
+            for (_, before), (_, after) in zip(group.iloc[:-1].iterrows(), group.iloc[1:].iterrows(), strict=True):
+                if before["winner"] == after["winner"]:
+                    continue
+                row = {"parameter": axis, "from": before[axis], "to": after[axis]}
+                row.update({name: before[name] for name in others})
+                row.update({"winner_from": before["winner"], "winner_to": after["winner"]})
+
+                significant = False
+                for role in ("winner_from", "winner_to"):
+                    species = row[role]
+                    if species in (TIE_LABEL, EMPTY_LABEL):
+                        row[f"{role}_p_before"] = row[f"{role}_p_after"] = float("nan")
+                        continue
+                    at_before = by_point.loc[(*[before[n] for n in names], species)]
+                    at_after = by_point.loc[(*[after[n] for n in names], species)]
+                    row[f"{role}_p_before"] = at_before["probability"]
+                    row[f"{role}_p_after"] = at_after["probability"]
+                    significant |= _intervals_disjoint(at_before, at_after)
+                row["significant"] = significant
+                rows.append(row)
+
+    columns = [
+        "parameter", "from", "to", *names, "winner_from", "winner_to",
+        "winner_from_p_before", "winner_from_p_after", "winner_to_p_before", "winner_to_p_after", "significant",
+    ]
+    return pd.DataFrame(rows, columns=columns)

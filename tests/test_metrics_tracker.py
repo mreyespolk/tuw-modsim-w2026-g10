@@ -6,7 +6,10 @@ from tree_propagation.metrics_tracker import (
     TIE_LABEL,
     MonteCarloMetricsTracker,
     RunMetricsTracker,
+    most_likely_winners,
+    sweep_win_table,
     wilson_interval,
+    winner_changes,
 )
 from tree_propagation.models import ForestSnapshot, TreeSnapshot
 
@@ -88,3 +91,93 @@ def test_win_probabilities(monte_carlo: MonteCarloMetricsTracker):
     np.testing.assert_allclose(
         table.loc["Ahorn", ["ci_low", "ci_high"]].to_numpy(float), wilson_interval(2, 4)
     )
+
+
+# region parameter sweeps
+
+PARAMETERS = ("wind_strength", "shade_mortality")
+
+
+def monte_carlo_with_winners(*winners: str) -> MonteCarloMetricsTracker:
+    """One single-year run per entry, won by that species."""
+    mc = MonteCarloMetricsTracker(SPECIES, CAPACITY)
+    for seed, winner in enumerate(winners):
+        mc.add_run(run(snapshot(0, **{winner: 2})), seed=seed)
+    return mc
+
+
+@pytest.fixture
+def sweep() -> dict[tuple[float, float], MonteCarloMetricsTracker]:
+    """
+    16 runs per setting. At β = 0 the winner switches clearly from Ahorn (9/16) to Pappel (16/16)
+    between s = 10 and 30; the other switches are 9/16 vs 7/16 and therefore random variation.
+    """
+    return {
+        (2, 0.0): monte_carlo_with_winners(*["Ahorn"] * 16),
+        (10, 0.0): monte_carlo_with_winners(*["Ahorn"] * 9, *["Pappel"] * 7),
+        (30, 0.0): monte_carlo_with_winners(*["Pappel"] * 16),
+        (2, 1.0): monte_carlo_with_winners(*["Ahorn"] * 9, *["Pappel"] * 7),
+        (10, 1.0): monte_carlo_with_winners(*["Pappel"] * 9, *["Ahorn"] * 7),
+        (30, 1.0): monte_carlo_with_winners(*["Pappel"] * 9, *["Ahorn"] * 7),
+    }
+
+
+def test_sweep_win_table(sweep):
+    table = sweep_win_table(sweep, PARAMETERS, year=0)
+
+    assert list(table.columns[:3]) == [*PARAMETERS, "species"]
+    assert len(table) == len(sweep) * len(SPECIES)
+    row = table.set_index([*PARAMETERS, "species"]).loc[(10, 0.0, "Ahorn")]
+    assert (row["wins"], row["runs"]) == (9, 16)
+
+
+def test_sweep_win_table_rejects_mismatched_points(sweep):
+    with pytest.raises(ValueError, match="does not match"):
+        sweep_win_table(sweep, ("wind_strength",), year=0)
+    with pytest.raises(ValueError, match="no parameter settings"):
+        sweep_win_table({}, PARAMETERS, year=0)
+
+
+def test_most_likely_winners(sweep):
+    winners = most_likely_winners(sweep_win_table(sweep, PARAMETERS, year=0), PARAMETERS)
+
+    lookup = winners.set_index(list(PARAMETERS))["winner"]
+    assert lookup[(2, 0.0)] == "Ahorn"
+    assert lookup[(10, 0.0)] == "Ahorn"
+    assert lookup[(30, 0.0)] == "Pappel"
+    assert lookup[(10, 1.0)] == "Pappel"
+    assert winners.set_index(list(PARAMETERS)).loc[(10, 0.0), "probability"] == 9 / 16
+
+
+def test_most_likely_winners_labels_ties():
+    table = sweep_win_table({(1,): monte_carlo_with_winners("Ahorn", "Pappel")}, ("s",), year=0)
+
+    assert most_likely_winners(table, ("s",))["winner"].tolist() == [TIE_LABEL]
+
+
+def test_winner_changes_finds_neighbouring_switches_and_flags_noise(sweep):
+    changes = winner_changes(sweep_win_table(sweep, PARAMETERS, year=0), PARAMETERS)
+
+    found = {
+        (row["parameter"], row["from"], row["to"], row["winner_from"], row["winner_to"]): row["significant"]
+        for row in changes.to_dict("records")
+    }
+    assert found == {
+        ("wind_strength", 10, 30, "Ahorn", "Pappel"): True,   # Ahorn 9/16 → 0/16
+        ("wind_strength", 2, 10, "Ahorn", "Pappel"): False,   # at β = 1: 9/16 vs 7/16
+        ("shade_mortality", 0.0, 1.0, "Ahorn", "Pappel"): False,  # at s = 10
+    }
+
+    clear = changes[changes["significant"]].iloc[0]
+    assert clear["shade_mortality"] == 0.0  # the fixed parameter of that pair
+    assert (clear["winner_from_p_before"], clear["winner_from_p_after"]) == (9 / 16, 0.0)
+    assert (clear["winner_to_p_before"], clear["winner_to_p_after"]) == (7 / 16, 1.0)
+
+
+def test_winner_changes_empty_when_the_winner_never_changes():
+    sweep = {(s,): monte_carlo_with_winners("Ahorn", "Ahorn") for s in (1, 2, 3)}
+
+    changes = winner_changes(sweep_win_table(sweep, ("s",), year=0), ("s",))
+
+    assert changes.empty
+    assert "significant" in changes.columns

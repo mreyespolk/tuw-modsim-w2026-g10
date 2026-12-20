@@ -332,3 +332,39 @@ def test_seed_loss_frame_sums_over_years():
     assert frame.loc[(7, "Ahorn"), "seeds_produced"] == 8
     assert frame.loc[(8, "Ahorn"), "share_outside"] == 2 / 8
     assert np.isnan(frame.loc[(7, "Buche"), "share_outside"])  # no seeds produced
+
+
+# region edge counts per run
+
+
+def test_run_tracker_records_edge_counts(edge_snapshot):
+    tracker = RunMetricsTracker(SPECIES, 30)
+    tracker.record(edge_snapshot)
+    counts = edge_distance_counts(edge_snapshot, EDGE_GRID, SPECIES)
+
+    tracker.record_edge_counts(0, counts)
+
+    assert list(tracker.edge_counts) == [0]
+    assert tracker.edge_counts[0].equals(counts)
+    with pytest.raises(ValueError, match="not been recorded"):
+        tracker.record_edge_counts(5, counts)
+    with pytest.raises(ValueError, match="cells"):
+        tracker.record_edge_counts(0, counts.drop(columns="cells"))
+
+
+def test_monte_carlo_edge_summary(edge_snapshot):
+    mc = MonteCarloMetricsTracker(SPECIES, 30)
+    for seed in (3, 4):
+        tracker = RunMetricsTracker(SPECIES, 30)
+        tracker.record(edge_snapshot)
+        tracker.record_edge_counts(0, edge_distance_counts(edge_snapshot, EDGE_GRID, SPECIES))
+        mc.add_run(tracker, seed=seed)
+
+    summary = mc.edge_summary(0, band=1)
+
+    assert len(summary) == 2 * len(SPECIES)
+    assert list(summary.columns[:3]) == ["run", "seed", "species"]
+    row = summary.set_index(["seed", "species"]).loc[(4, "Pappel")]
+    assert row["edge_share"] == 0.5
+    with pytest.raises(KeyError, match="no edge counts"):
+        mc.edge_summary(1, band=1)

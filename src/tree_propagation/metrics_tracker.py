@@ -110,6 +110,7 @@ class RunMetricsTracker:
         self._counts: list[list[int]] = []
         self._seeds_produced: list[list[int]] = []  # per year and species; zero where no statistics
         self._seeds_outside: list[list[int]] = []
+        self._edge_counts: dict[int, pd.DataFrame] = {}  # year → `edge_distance_counts`, where recorded
 
     @classmethod
     def from_history(
@@ -181,6 +182,21 @@ class RunMetricsTracker:
         self._counts.append([counts.get(name, 0) for name in self.species_names])
         self._seeds_produced.append([produced.get(name, 0) for name in self.species_names])
         self._seeds_outside.append([outside.get(name, 0) for name in self.species_names])
+
+    def record_edge_counts(self, year: int, distance_counts: pd.DataFrame) -> None:
+        """Keep the `edge_distance_counts` of an already recorded year."""
+
+        if year not in self._years:
+            raise ValueError(f"Year {year} has not been recorded.")
+        missing = set(self.species_names) - set(distance_counts.columns)
+        if "cells" not in distance_counts.columns or missing:
+            raise ValueError("distance_counts must have a 'cells' column and one column per species.")
+        self._edge_counts[year] = distance_counts.copy()
+
+    @property
+    def edge_counts(self) -> dict[int, pd.DataFrame]:
+        """Recorded `edge_distance_counts` by year."""
+        return dict(self._edge_counts)
 
     # --- time series ------------------------------------------------------------------
 
@@ -354,6 +370,22 @@ class MonteCarloMetricsTracker:
                 "seeds_outside": outside,
                 "share_outside": np.where(produced > 0, outside / np.maximum(produced, 1), np.nan),
             }))
+        return pd.concat(frames, ignore_index=True)
+
+    def edge_summary(self, year: int, band: int) -> pd.DataFrame:
+        """
+        Edge zone (outer `band` cells) vs interior at `year`: one row per (run, species) with the
+        columns of `edge_interior_summary`. Every run must have edge counts recorded for `year`.
+        """
+
+        frames = []
+        for i, (run, seed) in enumerate(zip(self.runs, self.seeds, strict=True)):
+            if year not in run.edge_counts:
+                raise KeyError(f"Run {i} has no edge counts for year {year}.")
+            frame = edge_interior_summary(run.edge_counts[year], band).reset_index()
+            frame.insert(0, "seed", seed)
+            frame.insert(0, "run", i)
+            frames.append(frame)
         return pd.concat(frames, ignore_index=True)
 
     def summary(self, quantiles: Sequence[float] = DEFAULT_QUANTILES) -> pd.DataFrame:

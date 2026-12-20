@@ -387,3 +387,21 @@ def test_run_monte_carlo_sweep_matches_single_settings(factory: RandomForestFact
 def test_run_monte_carlo_sweep_validates_arguments(factory: RandomForestFactory, species_names):
     with pytest.raises(ValueError, match="setting"):
         run_monte_carlo_sweep(factory, {}, seeds=[1], num_years=MC_YEARS, species_names=species_names)
+
+
+def test_run_single_records_edge_counts_at_chosen_years(factory: RandomForestFactory, species_names):
+    tracker = run_single(factory, seed=3, num_years=MC_YEARS, species_names=species_names, edge_years=[0, MC_YEARS])
+
+    assert sorted(tracker.edge_counts) == [0, MC_YEARS]
+    final = tracker.edge_counts[MC_YEARS]
+    assert final["cells"].sum() == tracker.capacity
+    np.testing.assert_array_equal(final[list(species_names)].sum().to_numpy(), tracker.species_counts[-1])
+
+    with pytest.raises(ValueError, match="edge_years"):
+        run_single(factory, seed=3, num_years=MC_YEARS, species_names=species_names, edge_years=[MC_YEARS + 1])
+
+
+def test_run_monte_carlo_passes_edge_years_to_workers(factory: RandomForestFactory, species_names):
+    mc = run_monte_carlo(factory, [5, 6], MC_YEARS, species_names, workers=2, edge_years=[MC_YEARS])
+
+    assert len(mc.edge_summary(MC_YEARS, band=2)) == 2 * len(species_names)

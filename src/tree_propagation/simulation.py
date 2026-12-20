@@ -14,7 +14,7 @@ from tree_propagation.dispersal import compute_mean_dispersal_distance, sample_d
 from tree_propagation.environment import DEFAULT_ENVIRONMENT_STATE, EnvironmentState
 from tree_propagation.establishment import SeedBatch, establish_seeds
 from tree_propagation.forest import DEFAULT_CELL_SIZE, ForestGrid
-from tree_propagation.metrics_tracker import MonteCarloMetricsTracker, RunMetricsTracker
+from tree_propagation.metrics_tracker import MonteCarloMetricsTracker, RunMetricsTracker, edge_distance_counts
 from tree_propagation.models import (
     DispersalHistory,
     ForestSnapshot,
@@ -355,9 +355,13 @@ def run_single(
     num_years: int,
     species_names: Sequence[str],
     environment_state: EnvironmentState = DEFAULT_ENVIRONMENT_STATE,
+    edge_years: Sequence[int] = (),
 ) -> RunMetricsTracker:
     """
     One run: build the initial forest with `seed`, simulate `num_years` and record every year.
+
+    At each of `edge_years` the trees per species by distance to the grid edge are recorded too
+    (`edge_distance_counts`, see `RunMetricsTracker.edge_counts`).
 
     Only the per-year species counts and seed statistics (seeds produced and lost outside the grid,
     per species) are kept; the simulation's snapshots are discarded as soon as they are recorded,
@@ -372,14 +376,22 @@ def run_single(
         rng=rng,
     )
 
-    tracker = RunMetricsTracker(species_names, capacity=forest.rows * forest.cols)
-    tracker.record(simulation.history[-1])
-    simulation.history.clear()
+    edge_years = set(edge_years)
+    if any(not 0 <= year <= num_years for year in edge_years):
+        raise ValueError(f"edge_years must lie between 0 and {num_years}.")
 
-    while simulation.current_year < num_years:
-        statistics = simulation.step()
-        tracker.record(simulation.history[-1], statistics)
+    tracker = RunMetricsTracker(species_names, capacity=forest.rows * forest.cols)
+
+    def record(statistics: ForestYearStatistics | None) -> None:
+        snapshot = simulation.history[-1]
+        tracker.record(snapshot, statistics)
+        if snapshot.year in edge_years:
+            tracker.record_edge_counts(snapshot.year, edge_distance_counts(snapshot, simulation.forest, species_names))
         simulation.history.clear()
+
+    record(None)
+    while simulation.current_year < num_years:
+        record(simulation.step())
 
     return tracker
 
@@ -388,12 +400,13 @@ def _run_job(
     forest_factory: ForestFactory,
     num_years: int,
     species_names: tuple[str, ...],
+    edge_years: tuple[int, ...],
     job: tuple[EnvironmentState, int],
 ) -> RunMetricsTracker:
     """One (environment, seed) job of a sweep; module-level so worker processes can unpickle it."""
 
     environment_state, seed = job
-    return run_single(forest_factory, seed, num_years, species_names, environment_state)
+    return run_single(forest_factory, seed, num_years, species_names, environment_state, edge_years)
 
 
 def run_monte_carlo_sweep(
@@ -404,6 +417,7 @@ def run_monte_carlo_sweep(
     species_names: Sequence[str],
     workers: int = 1,
     progress: Callable[[int, int], None] | None = None,
+    edge_years: Sequence[int] = (),
 ) -> dict[SettingKey, MonteCarloMetricsTracker]:
     """
     Monte Carlo runs for several parameter settings: every seed under every environment.
@@ -412,7 +426,8 @@ def run_monte_carlo_sweep(
     setting; the result maps the same keys to the runs of that setting, in seed order. All runs of
     all settings share one pool of `workers` processes, so no worker idles while a setting finishes.
     Each run depends only on its environment and seed, so the result is the same for any number of
-    workers. `progress(done, total)` is called after each finished run.
+    workers. `progress(done, total)` is called after each finished run. At each of `edge_years` the
+    runs also record their edge-distance counts (see `run_single`).
     """
 
     seeds = list(seeds)
@@ -426,7 +441,7 @@ def run_monte_carlo_sweep(
     species_names = tuple(species_names)
     keys = [key for key in environments for _ in seeds]
     jobs = [(environment, seed) for environment in environments.values() for seed in seeds]
-    run = partial(_run_job, forest_factory, num_years, species_names)
+    run = partial(_run_job, forest_factory, num_years, species_names, tuple(edge_years))
 
     def collect(results: Iterable[RunMetricsTracker]) -> list[RunMetricsTracker]:
         collected = []
@@ -460,6 +475,7 @@ def run_monte_carlo(
     species_names: Sequence[str],
     environment_state: EnvironmentState = DEFAULT_ENVIRONMENT_STATE,
     workers: int = 1,
+    edge_years: Sequence[int] = (),
 ) -> MonteCarloMetricsTracker:
     """
     Independent runs, one per seed, aggregated in seed order: `run_monte_carlo_sweep` for a single
@@ -468,5 +484,6 @@ def run_monte_carlo(
 
     sweep = run_monte_carlo_sweep(
         forest_factory, {None: environment_state}, seeds, num_years, species_names, workers=workers,
+        edge_years=edge_years,
     )
     return sweep[None]

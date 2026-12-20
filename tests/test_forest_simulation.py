@@ -340,6 +340,11 @@ def test_run_single_matches_a_plain_simulation(factory: RandomForestFactory, spe
     expected = [[snapshot.species_counts.get(name, 0) for name in species_names] for snapshot in history]
     np.testing.assert_array_equal(tracker.species_counts, expected)
 
+    # seed statistics of every step, year 0 (initial state) without seeds
+    assert tracker.seeds_produced[0].sum() == 0
+    assert tracker.seeds_produced[1:].sum(axis=1).tolist() == [s.seeds_produced for s in simulation.statistics]
+    assert tracker.seeds_outside[1:].sum(axis=1).tolist() == [s.seeds_outside for s in simulation.statistics]
+
 
 def test_run_monte_carlo_is_independent_of_worker_count(factory: RandomForestFactory, species_names):
     serial = run_monte_carlo(factory, seeds=[5, 6, 7], num_years=MC_YEARS, species_names=species_names)

@@ -359,8 +359,9 @@ def run_single(
     """
     One run: build the initial forest with `seed`, simulate `num_years` and record every year.
 
-    Only the per-year species counts are kept; the simulation's snapshots are discarded as soon as
-    they are recorded, so memory does not grow with the number of years.
+    Only the per-year species counts and seed statistics (seeds produced and lost outside the grid,
+    per species) are kept; the simulation's snapshots are discarded as soon as they are recorded,
+    so memory does not grow with the number of years.
     """
 
     rng = np.random.default_rng(seed)
@@ -376,8 +377,8 @@ def run_single(
     simulation.history.clear()
 
     while simulation.current_year < num_years:
-        simulation.step()
-        tracker.record(simulation.history[-1])
+        statistics = simulation.step()
+        tracker.record(simulation.history[-1], statistics)
         simulation.history.clear()
 
     return tracker

@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from tree_propagation.forest import ForestGrid
-from tree_propagation.models import ForestSnapshot
+from tree_propagation.models import ForestSnapshot, ForestYearStatistics
 
 DEFAULT_QUANTILES = (0.05, 0.5, 0.95)
 DEFAULT_CONFIDENCE = 0.95
@@ -108,6 +108,8 @@ class RunMetricsTracker:
         self.capacity = capacity
         self._years: list[int] = []
         self._counts: list[list[int]] = []
+        self._seeds_produced: list[list[int]] = []  # per year and species; zero where no statistics
+        self._seeds_outside: list[list[int]] = []
 
     @classmethod
     def from_history(
@@ -148,12 +150,16 @@ class RunMetricsTracker:
         tracker = cls(species_names, capacity)
         tracker._years = years
         tracker._counts = counts.astype(np.int64).tolist()
+        tracker._seeds_produced = [[0] * len(species_names) for _ in years]
+        tracker._seeds_outside = [[0] * len(species_names) for _ in years]
         return tracker
 
-    def record(self, snapshot: ForestSnapshot) -> None:
+    def record(self, snapshot: ForestSnapshot, statistics: ForestYearStatistics | None = None) -> None:
         """
         
-        Add one snapshot;
+        Add one snapshot; optionally the statistics of the step that led to it (same year), whose
+        seeds produced / lost outside the grid per species are kept. Without statistics (e.g. the
+        initial state) the year counts zero seeds.
         
         """
         # check that the year is increasing and that all species are known
@@ -161,12 +167,20 @@ class RunMetricsTracker:
             raise ValueError("Snapshots must be recorded in increasing year order.")
 
         unknown = set(snapshot.species_counts) - set(self.species_names)
+        if statistics is not None:
+            if statistics.year != snapshot.year:
+                raise ValueError("Statistics and snapshot must be of the same year.")
+            unknown |= set(statistics.seeds_produced_by_species) - set(self.species_names)
         if unknown:
             raise ValueError(f"Unknown species in snapshot: {sorted(unknown)}")
 
         counts = snapshot.species_counts
+        produced = statistics.seeds_produced_by_species if statistics is not None else {}
+        outside = statistics.seeds_outside_by_species if statistics is not None else {}
         self._years.append(snapshot.year)
         self._counts.append([counts.get(name, 0) for name in self.species_names])
+        self._seeds_produced.append([produced.get(name, 0) for name in self.species_names])
+        self._seeds_outside.append([outside.get(name, 0) for name in self.species_names])
 
     # --- time series ------------------------------------------------------------------
 
@@ -182,6 +196,16 @@ class RunMetricsTracker:
     @property
     def population(self) -> np.ndarray:
         return self.species_counts.sum(axis=1)
+
+    @property
+    def seeds_produced(self) -> np.ndarray:
+        """Seeds produced per year and species (num_years, num_species); zero where not recorded."""
+        return np.asarray(self._seeds_produced, dtype=np.int64).reshape(len(self._years), len(self.species_names))
+
+    @property
+    def seeds_outside(self) -> np.ndarray:
+        """Seeds lost outside the grid per year and species (num_years, num_species)."""
+        return np.asarray(self._seeds_outside, dtype=np.int64).reshape(len(self._years), len(self.species_names))
 
     @property
     def occupancy(self) -> np.ndarray:
@@ -310,6 +334,26 @@ class MonteCarloMetricsTracker:
             frame.insert(0, "seed", seed)
             frame.insert(0, "run", i)
             frames.append(frame)
+        return pd.concat(frames, ignore_index=True)
+
+    def seed_loss_frame(self) -> pd.DataFrame:
+        """
+        One row per (run, species): seeds produced and lost outside the grid over all recorded
+        years, and the share lost (NaN if the species produced no seeds).
+        """
+
+        frames = []
+        for i, (run, seed) in enumerate(zip(self.runs, self.seeds, strict=True)):
+            produced = run.seeds_produced.sum(axis=0)
+            outside = run.seeds_outside.sum(axis=0)
+            frames.append(pd.DataFrame({
+                "run": i,
+                "seed": seed,
+                "species": self.species_names,
+                "seeds_produced": produced,
+                "seeds_outside": outside,
+                "share_outside": np.where(produced > 0, outside / np.maximum(produced, 1), np.nan),
+            }))
         return pd.concat(frames, ignore_index=True)
 
     def summary(self, quantiles: Sequence[float] = DEFAULT_QUANTILES) -> pd.DataFrame:

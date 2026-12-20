@@ -14,7 +14,7 @@ from tree_propagation.metrics_tracker import (
     wilson_interval,
     winner_changes,
 )
-from tree_propagation.models import ForestSnapshot, TreeSnapshot
+from tree_propagation.models import ForestSnapshot, ForestYearStatistics, TreeSnapshot
 
 SPECIES = ("Ahorn", "Buche", "Pappel")
 CAPACITY = 100
@@ -282,3 +282,53 @@ def test_run_tracker_from_counts_round_trips():
 def test_run_tracker_from_counts_validates(years, counts, message):
     with pytest.raises(ValueError, match=message):
         RunMetricsTracker.from_counts(SPECIES, CAPACITY, years, np.array(counts))
+
+
+# region seed loss
+
+
+def statistics(year: int, produced: dict[str, int], outside: dict[str, int]) -> ForestYearStatistics:
+    return ForestYearStatistics(
+        year=year, seeds_produced=sum(produced.values()), births=0, deaths=0, population=0,
+        seeds_outside=sum(outside.values()), seeds_produced_by_species=produced, seeds_outside_by_species=outside,
+    )
+
+
+def test_run_tracker_records_seed_statistics():
+    tracker = RunMetricsTracker(SPECIES, CAPACITY)
+    tracker.record(snapshot(0, Ahorn=1))  # initial state: no seeds
+    tracker.record(snapshot(1, Ahorn=1), statistics(1, {"Ahorn": 10, "Pappel": 4}, {"Pappel": 3}))
+
+    np.testing.assert_array_equal(tracker.seeds_produced, [[0, 0, 0], [10, 0, 4]])
+    np.testing.assert_array_equal(tracker.seeds_outside, [[0, 0, 0], [0, 0, 3]])
+
+
+def test_run_tracker_rejects_mismatched_statistics():
+    tracker = RunMetricsTracker(SPECIES, CAPACITY)
+    with pytest.raises(ValueError, match="same year"):
+        tracker.record(snapshot(1), statistics(2, {}, {}))
+    with pytest.raises(ValueError, match="Unknown species"):
+        tracker.record(snapshot(1), statistics(1, {"Linde": 1}, {}))
+
+
+def test_from_counts_has_no_seed_statistics():
+    tracker = RunMetricsTracker.from_counts(SPECIES, CAPACITY, [0, 1], np.zeros((2, 3), dtype=int))
+
+    np.testing.assert_array_equal(tracker.seeds_produced, np.zeros((2, 3)))
+
+
+def test_seed_loss_frame_sums_over_years():
+    mc = MonteCarloMetricsTracker(SPECIES, CAPACITY)
+    for seed, lost in ((7, 1), (8, 2)):
+        tracker = RunMetricsTracker(SPECIES, CAPACITY)
+        tracker.record(snapshot(0))
+        tracker.record(snapshot(1), statistics(1, {"Ahorn": 4}, {"Ahorn": lost}))
+        tracker.record(snapshot(2), statistics(2, {"Ahorn": 4}, {}))
+        mc.add_run(tracker, seed=seed)
+
+    frame = mc.seed_loss_frame().set_index(["seed", "species"])
+
+    assert len(frame) == 2 * len(SPECIES)
+    assert frame.loc[(7, "Ahorn"), "seeds_produced"] == 8
+    assert frame.loc[(8, "Ahorn"), "share_outside"] == 2 / 8
+    assert np.isnan(frame.loc[(7, "Buche"), "share_outside"])  # no seeds produced

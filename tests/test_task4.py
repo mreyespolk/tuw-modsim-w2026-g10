@@ -1,7 +1,18 @@
 import numpy as np
 import pytest
 
-from task4 import SweepConfig, load_sweep, run_sweep, save_sweep, sweep_counts_frame, sweep_tables
+from task4 import (
+    BoundaryConfig,
+    SweepConfig,
+    load_boundary,
+    load_sweep,
+    run_boundary,
+    run_sweep,
+    save_boundary,
+    save_sweep,
+    sweep_counts_frame,
+    sweep_tables,
+)
 from tree_propagation.species_config import SpeciesConfig
 
 
@@ -79,3 +90,72 @@ def test_sweep_tables_per_report_year(tiny_config, tiny_sweep):
 def test_sweep_config_validates(changes):
     with pytest.raises(ValueError):
         SweepConfig(**changes)
+
+
+# region boundary experiment
+
+
+@pytest.fixture(scope="module")
+def boundary_config(tree_species_config_module) -> BoundaryConfig:
+    return BoundaryConfig(
+        grid_sizes=(8, 12),
+        wind_strengths=(2, 30),
+        runs=2,
+        years=4,
+        report_years=(2, 4),
+        edge_band=2,
+        coverage_pct=30.0,
+        species=tuple(tree_species_config_module),
+    )
+
+
+@pytest.fixture(scope="module")
+def boundary_results(boundary_config, tree_species_config_module):
+    return run_boundary(boundary_config, tree_species_config_module)
+
+
+def test_run_boundary_covers_grid_sizes_and_wind_strengths(boundary_config, boundary_results):
+    assert list(boundary_results) == [8, 12]
+    for size, sweep in boundary_results.items():
+        assert list(sweep) == [(2, 0.3), (30, 0.3)]
+        for monte_carlo in sweep.values():
+            assert monte_carlo.capacity == size * size
+            assert sorted(monte_carlo.runs[0].edge_counts) == [2, 4]
+
+
+def test_save_and_load_boundary(tmp_path, boundary_config, boundary_results):
+    tables = save_boundary(boundary_results, boundary_config, tmp_path)
+
+    config, loaded = load_boundary(tmp_path)
+
+    assert config == boundary_config
+    assert set(loaded) == set(tables) == {
+        "counts", "seed_loss", "edge_counts", "win_probabilities", "shares", "edge_summary",
+    }
+    assert (tmp_path / "counts.csv.gz").exists()
+    for name, table in tables.items():
+        assert len(loaded[name]) == len(table), name
+
+
+def test_boundary_tables_shapes(boundary_config, boundary_results, tmp_path):
+    tables = save_boundary(boundary_results, boundary_config, tmp_path)
+    species = len(boundary_config.species)
+    settings = 2 * 2  # grid sizes × wind strengths
+
+    assert len(tables["seed_loss"]) == settings * boundary_config.runs * species
+    assert len(tables["shares"]) == settings * 2 * species  # × report years
+    assert len(tables["edge_summary"]) == settings * 2 * boundary_config.runs * species
+    assert tables["edge_counts"].groupby(["grid_size", "wind_strength", "year", "seed"])["cells"].sum().isin(
+        [64, 144]
+    ).all()
+    loss = tables["seed_loss"]
+    assert (loss["seeds_outside"] <= loss["seeds_produced"]).all()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"grid_sizes": ()}, {"report_years": (300,)}, {"edge_band": 0}, {"grid_sizes": (10,), "edge_band": 5}],
+)
+def test_boundary_config_validates(changes):
+    with pytest.raises(ValueError):
+        BoundaryConfig(**changes)

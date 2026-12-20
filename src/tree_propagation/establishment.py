@@ -58,6 +58,20 @@ class SeedBatch:
     def __iter__(self) -> Iterator[Seed]:
         return (self[i] for i in range(len(self)))
 
+    def species_counts(self, mask: np.ndarray | None = None) -> dict[str, int]:
+        """Number of seeds per species name, optionally only those where boolean `mask` is True.
+
+        Species without any (selected) seed are omitted.
+        """
+
+        idx = self.species_idx if mask is None else self.species_idx[mask]
+        counts = np.bincount(idx, minlength=len(self.species_configs))
+        return {
+            config.species_name: int(count)
+            for config, count in zip(self.species_configs, counts, strict=True)
+            if count
+        }
+
     @classmethod
     def from_dispersals(
         cls,

@@ -1,0 +1,8 @@
+year,parameter,from,to,wind_strength,shade_mortality,winner_from,winner_to,winner_from_p_before,winner_from_p_after,winner_to_p_before,winner_to_p_after,significant
+250,wind_strength,2.0,3.0,,0.0,Platane,Ahorn,0.5833333333333334,0.2916666666666667,0.20833333333333334,0.6666666666666666,True
+250,wind_strength,2.0,3.0,,0.05,Pappel,Ahorn,0.625,0.041666666666666664,0.3333333333333333,0.9583333333333334,True
+250,wind_strength,2.0,3.0,,0.25,Buche,Ahorn,0.75,0.041666666666666664,0.25,0.9583333333333334,True
+250,wind_strength,2.0,3.0,,0.3,Buche,Ahorn,0.875,0.125,0.125,0.875,True
+250,shade_mortality,0.0,0.05,2.0,,Platane,Pappel,0.5833333333333334,0.0,0.16666666666666666,0.625,True
+250,shade_mortality,0.05,0.1,2.0,,Pappel,Ahorn,0.625,0.3333333333333333,0.3333333333333333,0.5833333333333334,False
+250,shade_mortality,0.2,0.25,2.0,,Ahorn,Buche,0.5,0.25,0.4583333333333333,0.75,False

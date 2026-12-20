@@ -142,6 +142,31 @@ python task2.py --style scatter --rows 30 --cols 30
 
 Wind strength, p_est and β always use the global defaults. `python task2.py --help` lists all options.
 
+## Task 4: parameter variation
+
+[task4.py](./task4.py) runs the Monte Carlo experiments of Task 4 in parallel worker processes and saves
+the results, so that [task4.ipynb](./task4.ipynb) can analyse them without simulating again. Run it from
+the repository root:
+
+```sh
+python task4.py sweep       # s ∈ {2,5,10,20,30} × β ∈ {0,0.15,0.3,0.6,1}, 16 runs each, 100×100 cells, 250 years (~40 min)
+python task4.py boundary    # grids of 25–200 cells per side at s = 10 and 30, for seeds lost at the edge (~15 min)
+python task4.py sweep --rows 30 --cols 30 --years 50 --runs 4 --wind-strengths 5 20 --shade-mortalities 0 1  # quick test
+```
+
+- **`sweep`**: every combination of `--wind-strengths` and `--shade-mortalities`, `--runs` times each. Saves
+  the species counts of every run and year, and for each of `--report-years` the win probabilities, the
+  most likely winner per setting and the winner changes between neighbouring settings.
+- **`boundary`**: the same model on square grids of `--grid-sizes` cells per side. Also records the seeds
+  each species loses outside the grid and the trees by distance to the grid edge.
+- **Output**: `outputs/task4/sweep/` or `outputs/task4/boundary/`; `--out-dir` sets another folder. The
+  notebook loads `sweep`, `refine_year50`, `refine_year250` and `boundary`; the commands for the two
+  refinements are in its introduction. These results are committed, so the notebook runs in seconds instead
+  of after about 1 h 40 min of simulation (times on 16 cores).
+- **Workers**: `--workers` (default: all CPU cores). The results do not depend on the number of workers.
+
+`python task4.py sweep --help` and `python task4.py boundary --help` list all options.
+
 ## Interactive dashboard
 
 The interactive dashboard was created using Streamlit.
@@ -193,7 +218,9 @@ tests/                  pytest suite
 task1.ipynb             Task 1: seed shadows per species; exports report figures and tables
 task2.py                Task 2: forest simulation and GIF
 task3.ipynb             Task 3: measures of the outcomes of the model
-outputs/                Generated GIFs (not meant for version control)
+task4.py                Task 4: parameter sweeps and boundary experiment (saves results)
+task4.ipynb             Task 4: analysis of the saved results
+outputs/                Generated GIFs (not meant for version control) and Task 4 results (outputs/task4/)
 ```
 
 ## Git workflow

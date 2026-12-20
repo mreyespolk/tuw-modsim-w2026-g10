@@ -251,6 +251,19 @@ def test_empty_seed_batch():
     assert len(SeedBatch.empty()) == 0
     assert len(SeedBatch.from_dispersals([])) == 0
     assert list(SeedBatch.empty()) == []
+    assert SeedBatch.empty().species_counts() == {}
+
+
+def test_seed_batch_species_counts(tree_species_config: dict[str, SpeciesConfig]):
+    ahorn, buche = tree_species_config["Ahorn"], tree_species_config["Buche"]
+    batch = SeedBatch.from_dispersals([
+        (ahorn, np.array([1.0, 2.0]), np.array([0.0, 0.0])),
+        (buche, np.array([3.0]), np.array([0.0])),
+    ])
+
+    assert batch.species_counts() == {"Ahorn": 2, "Buche": 1}
+    # species without a selected seed are omitted
+    assert batch.species_counts(np.array([True, False, False])) == {"Ahorn": 1}
 
 
 def test_seed_batch_rejects_mismatched_lengths(ahorn_species_config: SpeciesConfig):

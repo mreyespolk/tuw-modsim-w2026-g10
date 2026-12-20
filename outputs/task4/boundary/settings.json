@@ -1,0 +1,37 @@
+{
+  "grid_sizes": [
+    25,
+    50,
+    100,
+    200
+  ],
+  "wind_strengths": [
+    10,
+    30
+  ],
+  "shade_mortality": 0.3,
+  "runs": 16,
+  "seed": 10,
+  "years": 250,
+  "report_years": [
+    50,
+    250
+  ],
+  "edge_band": 10,
+  "cell_size": 5.0,
+  "coverage_pct": 7.5,
+  "establishment_probability": 0.5,
+  "species": [
+    "Ahorn",
+    "Akazie",
+    "Buche",
+    "Esche",
+    "Kastanie",
+    "Kiefer",
+    "Kirsche",
+    "Linde",
+    "Pappel",
+    "Platane",
+    "Zürgelbaum"
+  ]
+}

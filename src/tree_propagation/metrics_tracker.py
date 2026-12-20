@@ -4,15 +4,46 @@ Per-year forest metrics for one run, and their aggregation over Monte Carlo runs
 
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
 
-from tree_propagation.models import ForestSnapshot
+from tree_propagation.forest import ForestGrid
+from tree_propagation.models import ForestSnapshot, ForestYearStatistics
 
 DEFAULT_QUANTILES = (0.05, 0.5, 0.95)
+DEFAULT_CONFIDENCE = 0.95
+TIE_LABEL = "tie"  # winner label when several species share the largest count
+EMPTY_LABEL = "none"  # winner label for an empty forest
+
+
+def wilson_interval(successes: int, trials: int, confidence: float = DEFAULT_CONFIDENCE) -> tuple[float, float]:
+    """
+    Wilson score confidence interval for a binomial proportion `successes / trials`.
+
+    Unlike the normal approximation it stays inside [0, 1] and is reliable for few trials and
+    proportions near 0 or 1.
+    """
+
+    if trials <= 0:
+        raise ValueError("trials must be positive.")
+    if not 0 <= successes <= trials:
+        raise ValueError("successes must be between 0 and trials.")
+    if not 0 < confidence < 1:
+        raise ValueError("confidence must be in (0, 1).")
+
+    z = NormalDist().inv_cdf(0.5 + confidence / 2)
+    p = successes / trials
+    denominator = 1 + z**2 / trials
+    centre = (p + z**2 / (2 * trials)) / denominator
+    half_width = z / denominator * np.sqrt(p * (1 - p) / trials + z**2 / (4 * trials**2))
+    # the bounds are exactly 0 / 1 at the extremes; pin them against floating-point round-off
+    low = 0.0 if successes == 0 else max(0.0, centre - half_width)
+    high = 1.0 if successes == trials else min(1.0, centre + half_width)
+    return float(low), float(high)
 
 
 @dataclass(frozen=True)
@@ -77,6 +108,9 @@ class RunMetricsTracker:
         self.capacity = capacity
         self._years: list[int] = []
         self._counts: list[list[int]] = []
+        self._seeds_produced: list[list[int]] = []  # per year and species; zero where no statistics
+        self._seeds_outside: list[list[int]] = []
+        self._edge_counts: dict[int, pd.DataFrame] = {}  # year → `edge_distance_counts`, where recorded
 
     @classmethod
     def from_history(
@@ -90,10 +124,43 @@ class RunMetricsTracker:
             tracker.record(snapshot)
         return tracker
 
-    def record(self, snapshot: ForestSnapshot) -> None:
+    @classmethod
+    def from_counts(
+        cls,
+        species_names: Sequence[str],
+        capacity: int,
+        years: Sequence[int],
+        counts: np.ndarray,
+    ) -> "RunMetricsTracker":
+        """
+        Rebuild a tracker from stored data: `counts` has shape (len(years), len(species_names)), in
+        the order of `species_names`. Inverse of reading `years` and `species_counts`.
+        """
+
+        counts = np.asarray(counts)
+        years = [int(year) for year in years]
+        if counts.shape != (len(years), len(species_names)):
+            raise ValueError(f"counts must have shape ({len(years)}, {len(species_names)}), not {counts.shape}.")
+        if np.any(counts < 0) or not np.array_equal(counts, np.round(counts)):
+            raise ValueError("counts must be non-negative integers.")
+        if any(later <= earlier for earlier, later in zip(years, years[1:], strict=False)):
+            raise ValueError("years must be strictly increasing.")
+        if np.any(counts.sum(axis=1) > capacity):
+            raise ValueError("A year has more trees than the grid has cells.")
+
+        tracker = cls(species_names, capacity)
+        tracker._years = years
+        tracker._counts = counts.astype(np.int64).tolist()
+        tracker._seeds_produced = [[0] * len(species_names) for _ in years]
+        tracker._seeds_outside = [[0] * len(species_names) for _ in years]
+        return tracker
+
+    def record(self, snapshot: ForestSnapshot, statistics: ForestYearStatistics | None = None) -> None:
         """
         
-        Add one snapshot;
+        Add one snapshot; optionally the statistics of the step that led to it (same year), whose
+        seeds produced / lost outside the grid per species are kept. Without statistics (e.g. the
+        initial state) the year counts zero seeds.
         
         """
         # check that the year is increasing and that all species are known
@@ -101,12 +168,35 @@ class RunMetricsTracker:
             raise ValueError("Snapshots must be recorded in increasing year order.")
 
         unknown = set(snapshot.species_counts) - set(self.species_names)
+        if statistics is not None:
+            if statistics.year != snapshot.year:
+                raise ValueError("Statistics and snapshot must be of the same year.")
+            unknown |= set(statistics.seeds_produced_by_species) - set(self.species_names)
         if unknown:
             raise ValueError(f"Unknown species in snapshot: {sorted(unknown)}")
 
         counts = snapshot.species_counts
+        produced = statistics.seeds_produced_by_species if statistics is not None else {}
+        outside = statistics.seeds_outside_by_species if statistics is not None else {}
         self._years.append(snapshot.year)
         self._counts.append([counts.get(name, 0) for name in self.species_names])
+        self._seeds_produced.append([produced.get(name, 0) for name in self.species_names])
+        self._seeds_outside.append([outside.get(name, 0) for name in self.species_names])
+
+    def record_edge_counts(self, year: int, distance_counts: pd.DataFrame) -> None:
+        """Keep the `edge_distance_counts` of an already recorded year."""
+
+        if year not in self._years:
+            raise ValueError(f"Year {year} has not been recorded.")
+        missing = set(self.species_names) - set(distance_counts.columns)
+        if "cells" not in distance_counts.columns or missing:
+            raise ValueError("distance_counts must have a 'cells' column and one column per species.")
+        self._edge_counts[year] = distance_counts.copy()
+
+    @property
+    def edge_counts(self) -> dict[int, pd.DataFrame]:
+        """Recorded `edge_distance_counts` by year."""
+        return dict(self._edge_counts)
 
     # --- time series ------------------------------------------------------------------
 
@@ -122,6 +212,16 @@ class RunMetricsTracker:
     @property
     def population(self) -> np.ndarray:
         return self.species_counts.sum(axis=1)
+
+    @property
+    def seeds_produced(self) -> np.ndarray:
+        """Seeds produced per year and species (num_years, num_species); zero where not recorded."""
+        return np.asarray(self._seeds_produced, dtype=np.int64).reshape(len(self._years), len(self.species_names))
+
+    @property
+    def seeds_outside(self) -> np.ndarray:
+        """Seeds lost outside the grid per year and species (num_years, num_species)."""
+        return np.asarray(self._seeds_outside, dtype=np.int64).reshape(len(self._years), len(self.species_names))
 
     @property
     def occupancy(self) -> np.ndarray:
@@ -252,6 +352,42 @@ class MonteCarloMetricsTracker:
             frames.append(frame)
         return pd.concat(frames, ignore_index=True)
 
+    def seed_loss_frame(self) -> pd.DataFrame:
+        """
+        One row per (run, species): seeds produced and lost outside the grid over all recorded
+        years, and the share lost (NaN if the species produced no seeds).
+        """
+
+        frames = []
+        for i, (run, seed) in enumerate(zip(self.runs, self.seeds, strict=True)):
+            produced = run.seeds_produced.sum(axis=0)
+            outside = run.seeds_outside.sum(axis=0)
+            frames.append(pd.DataFrame({
+                "run": i,
+                "seed": seed,
+                "species": self.species_names,
+                "seeds_produced": produced,
+                "seeds_outside": outside,
+                "share_outside": np.where(produced > 0, outside / np.maximum(produced, 1), np.nan),
+            }))
+        return pd.concat(frames, ignore_index=True)
+
+    def edge_summary(self, year: int, band: int) -> pd.DataFrame:
+        """
+        Edge zone (outer `band` cells) vs interior at `year`: one row per (run, species) with the
+        columns of `edge_interior_summary`. Every run must have edge counts recorded for `year`.
+        """
+
+        frames = []
+        for i, (run, seed) in enumerate(zip(self.runs, self.seeds, strict=True)):
+            if year not in run.edge_counts:
+                raise KeyError(f"Run {i} has no edge counts for year {year}.")
+            frame = edge_interior_summary(run.edge_counts[year], band).reset_index()
+            frame.insert(0, "seed", seed)
+            frame.insert(0, "run", i)
+            frames.append(frame)
+        return pd.concat(frames, ignore_index=True)
+
     def summary(self, quantiles: Sequence[float] = DEFAULT_QUANTILES) -> pd.DataFrame:
         """
         
@@ -304,3 +440,227 @@ class MonteCarloMetricsTracker:
             "std_year": years.std(ddof=1),
             "median_year": years.median(),
         })
+
+    # --- winners ----------------------------------------------------------------------
+
+    def winners(self, year: int) -> pd.Series:
+        """
+        Winning species of every run at `year`: the species with the most trees.
+
+        A run where several species share the largest count is labelled `TIE_LABEL`, an empty
+        forest `EMPTY_LABEL`. Indexed by seed, in run order.
+        """
+
+        idx = np.flatnonzero(self.years == year)
+        if idx.size == 0:
+            raise KeyError(f"Year {year} was not recorded.")
+
+        counts = self._stack("species_counts")[:, idx[0], :]  # (num_runs, num_species)
+        top = counts.max(axis=1, keepdims=True)
+        labels = []
+        for row, best in zip(counts, top[:, 0], strict=True):
+            leaders = np.flatnonzero(row == best)
+            if best == 0:
+                labels.append(EMPTY_LABEL)
+            elif leaders.size > 1:
+                labels.append(TIE_LABEL)
+            else:
+                labels.append(self.species_names[leaders[0]])
+        return pd.Series(labels, index=pd.Index(self.seeds, name="seed"), name=f"winner_{year}")
+
+    def win_probabilities(self, year: int, confidence: float = DEFAULT_CONFIDENCE) -> pd.DataFrame:
+        """
+        Per species: number of runs won at `year`, the win probability and its Wilson confidence
+        interval. Ties and empty forests count as a win for no species, so the probabilities may
+        sum to less than one.
+        """
+
+        winners = self.winners(year)
+        runs = len(winners)
+        rows = []
+        for name in self.species_names:
+            wins = int((winners == name).sum())
+            low, high = wilson_interval(wins, runs, confidence)
+            rows.append({"wins": wins, "runs": runs, "probability": wins / runs, "ci_low": low, "ci_high": high})
+        return pd.DataFrame(rows, index=pd.Index(self.species_names, name="species"))
+
+
+# --- parameter sweeps ---------------------------------------------------------------------
+# A sweep maps parameter settings (tuples of values, one per parameter name) to the Monte Carlo
+# result at that setting. These functions compare the winners between settings.
+
+WIN_COLUMNS = ("wins", "runs", "probability", "ci_low", "ci_high")
+
+
+def sweep_win_table(
+    trackers: Mapping[tuple[float, ...], MonteCarloMetricsTracker],
+    parameter_names: Sequence[str],
+    year: int,
+    confidence: float = DEFAULT_CONFIDENCE,
+) -> pd.DataFrame:
+    """
+    Long table of win probabilities at `year` over a sweep: one row per (parameter setting, species),
+    with one column per parameter, `species` and the columns of `win_probabilities`.
+    """
+
+    if not trackers:
+        raise ValueError("The sweep has no parameter settings.")
+
+    frames = []
+    for point, monte_carlo in trackers.items():
+        if len(point) != len(parameter_names):
+            raise ValueError(f"Setting {point} does not match parameters {tuple(parameter_names)}.")
+        frame = monte_carlo.win_probabilities(year, confidence).reset_index()
+        for name, value in zip(parameter_names, point, strict=True):
+            frame.insert(len(frame.columns) - len(WIN_COLUMNS) - 1, name, value)
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True)
+
+
+def most_likely_winners(win_table: pd.DataFrame, parameter_names: Sequence[str]) -> pd.DataFrame:
+    """
+    Per parameter setting: the species with the highest win probability (`TIE_LABEL` if several share
+    it, `EMPTY_LABEL` if no species won any run) and that probability.
+    """
+
+    rows = []
+    for point, group in win_table.groupby(list(parameter_names), sort=True):
+        point = point if isinstance(point, tuple) else (point,)
+        best = group["probability"].max()
+        leaders = group.loc[group["probability"] == best, "species"].tolist()
+        if best == 0:
+            winner = EMPTY_LABEL
+        elif len(leaders) > 1:
+            winner = TIE_LABEL
+        else:
+            winner = leaders[0]
+        rows.append({**dict(zip(parameter_names, point, strict=True)), "winner": winner, "probability": best})
+    return pd.DataFrame(rows)
+
+
+def _intervals_disjoint(a: pd.Series, b: pd.Series) -> bool:
+    return bool(a["ci_high"] < b["ci_low"] or b["ci_high"] < a["ci_low"])
+
+
+def winner_changes(win_table: pd.DataFrame, parameter_names: Sequence[str]) -> pd.DataFrame:
+    """
+    Pairs of neighbouring parameter settings whose most likely winner differs.
+
+    Neighbours differ in one parameter (`parameter`) by one step between consecutive swept values
+    (`from` → `to`), with all other parameters equal (their values are in their own columns; the
+    column of the varied parameter itself is NaN, as its values are in `from` / `to`). For
+    the old and the new winner, `*_p_before` / `*_p_after` are its win probabilities at the two
+    settings. A change is `significant` if, for at least one of the two species, the confidence
+    intervals at the two settings do not overlap, i.e. the switch is unlikely to be just random
+    variation between runs.
+    """
+
+    names = list(parameter_names)
+    winners = most_likely_winners(win_table, names)
+    by_point = win_table.set_index([*names, "species"])
+
+    rows = []
+    for axis in names:
+        others = [name for name in names if name != axis]
+        groups = winners.groupby(others, sort=True) if others else [((), winners)]
+        for _, group in groups:
+            group = group.sort_values(axis)
+            for (_, before), (_, after) in zip(group.iloc[:-1].iterrows(), group.iloc[1:].iterrows(), strict=True):
+                if before["winner"] == after["winner"]:
+                    continue
+                row = {"parameter": axis, "from": before[axis], "to": after[axis]}
+                row.update({name: before[name] for name in others})
+                row.update({"winner_from": before["winner"], "winner_to": after["winner"]})
+
+                significant = False
+                for role in ("winner_from", "winner_to"):
+                    species = row[role]
+                    if species in (TIE_LABEL, EMPTY_LABEL):
+                        row[f"{role}_p_before"] = row[f"{role}_p_after"] = float("nan")
+                        continue
+                    at_before = by_point.loc[(*[before[n] for n in names], species)]
+                    at_after = by_point.loc[(*[after[n] for n in names], species)]
+                    row[f"{role}_p_before"] = at_before["probability"]
+                    row[f"{role}_p_after"] = at_after["probability"]
+                    significant |= _intervals_disjoint(at_before, at_after)
+                row["significant"] = significant
+                rows.append(row)
+
+    columns = [
+        "parameter", "from", "to", *names, "winner_from", "winner_to",
+        "winner_from_p_before", "winner_from_p_after", "winner_to_p_before", "winner_to_p_after", "significant",
+    ]
+    return pd.DataFrame(rows, columns=columns)
+
+
+# --- edge effects -------------------------------------------------------------------------
+# Seeds that land outside the grid are lost, and cells outside the grid cast no shade. Both act
+# most strongly near the border, so the composition there can differ from the interior.
+
+
+def edge_distance_counts(
+    snapshot: ForestSnapshot,
+    grid: ForestGrid,
+    species_names: Sequence[str],
+) -> pd.DataFrame:
+    """
+    Trees per species by distance to the grid edge, in cells (0 = cells on the border).
+
+    `grid` gives the geometry (rows, cols, cell size); tree positions are mapped to cells exactly
+    as in the simulation. Index `distance`; column `cells` is the number of grid cells at that
+    distance, then one count column per species.
+    """
+
+    unknown = set(snapshot.species_counts) - set(species_names)
+    if unknown:
+        raise ValueError(f"Unknown species in snapshot: {sorted(unknown)}")
+
+    rows_idx = np.arange(grid.rows)[:, None]
+    cols_idx = np.arange(grid.cols)[None, :]
+    distance = np.minimum(
+        np.minimum(rows_idx, grid.rows - 1 - rows_idx),
+        np.minimum(cols_idx, grid.cols - 1 - cols_idx),
+    )
+    num_distances = int(distance.max()) + 1
+
+    frame = pd.DataFrame(
+        {"cells": np.bincount(distance.ravel(), minlength=num_distances)},
+        index=pd.RangeIndex(num_distances, name="distance"),
+    )
+
+    xs = np.array([tree.x for tree in snapshot.trees], dtype=float)
+    ys = np.array([tree.y for tree in snapshot.trees], dtype=float)
+    rows, cols = grid.positions_to_cells(xs, ys)
+    if not grid.in_bounds_mask(rows, cols).all():
+        raise ValueError("Snapshot has trees outside the grid.")
+
+    tree_distance = distance[rows, cols]
+    species = np.array([tree.species for tree in snapshot.trees], dtype=object)
+    for name in species_names:
+        frame[name] = np.bincount(tree_distance[species == name], minlength=num_distances)
+    return frame
+
+
+def edge_interior_summary(distance_counts: pd.DataFrame, band: int) -> pd.DataFrame:
+    """
+    Compare the edge zone (distance to the edge < `band` cells) with the interior.
+
+    Per species: `*_cover` is the share of the zone's cells the species holds, `*_share` its share
+    of the zone's trees (NaN if the zone has no trees). Takes the output of `edge_distance_counts`.
+    """
+
+    max_distance = int(distance_counts.index.max())
+    if not 1 <= band <= max_distance:
+        raise ValueError(f"band must be between 1 and {max_distance} cells, so both zones have cells.")
+
+    is_edge = distance_counts.index < band
+    species = distance_counts.columns.drop("cells")
+    zones = {"edge": distance_counts[is_edge].sum(), "interior": distance_counts[~is_edge].sum()}
+
+    result = {}
+    for zone, totals in zones.items():
+        counts = totals[species]
+        trees = counts.sum()
+        result[f"{zone}_cover"] = counts / totals["cells"]
+        result[f"{zone}_share"] = counts / trees if trees else counts * np.nan
+    return pd.DataFrame(result).rename_axis("species")

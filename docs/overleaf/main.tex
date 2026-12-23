@@ -613,7 +613,33 @@ Large language model Gemini was used for a documentation assistant, for refactor
 \section{Appendix}
 \subsection{Interactive Dashboard Structure}
 \label{sec:app}
-\todo{Describe interactive app and usage.}
+The interactive dashboard lets the model be explored without writing code. It is built with Streamlit and is publicly available at
+\begin{center}
+\todo{add final url}
+\end{center}
+It can also be started locally from the repository root with \texttt{streamlit run app.py}. The dashboard consists of a sidebar with global parameters and four tabs.
+
+\paragraph{Sidebar.}
+The sidebar sets the parameters shared by all tabs: the random seed (with a \emph{New seed} button that draws a random one), the wind strength $s \in \{1, 5, 10, 20, 50\}$ and the number of Monte Carlo instances $N$, from $1$ to $100\,000$. A checkbox selects whether the axes of the three seed shadow columns use a common scale, so that the reach of different species can be compared directly. The seed and wind strength also apply to the forest simulation, while $N$ and the shared axes only affect the seed shadow tab.
+
+\paragraph{Seed Shadow Simulation.}
+Three species are compared side by side, by default one of each dispersal mode. For every column the species and its height class $k \in \{1, \dots, K\}$ can be chosen. Each column shows
+\begin{itemize}
+    \item summary metrics: the total number of seeds and the mean per instance, the theoretical mean radius $\bar{r}$, the simulated mean distance and its relative error, and the $p$-value of the Kolmogorov--Smirnov test against $\text{Exp}(\bar{r})$ at the $0.05$ level;
+    \item the two-dimensional seed shadow around the parent tree;
+    \item the histogram of dispersal distances together with the theoretical exponential density;
+    \item directional transects: histograms of the signed seed distances along the four compass axes (N--S, NE--SW, E--W, SE--NW), where each axis combines two opposite wind sectors;
+    \item the trait table of the selected species.
+\end{itemize}
+
+\paragraph{Wind Rose.}
+A polar plot and a table of the probabilities of the eight wind sectors of the default wind rose (Table~\ref{tab:env_defaults}). The probabilities refer to the direction the wind blows \emph{from}, so wind-dispersed seeds are carried in the opposite direction.
+
+\paragraph{Species Overview.}
+This tab compares the traits of all species. A slider sets the reference height class at which the mean dispersal radius $\bar{r}$ is computed (limited to each species' $K$). It shows the trade-off between pioneer and climax traits (shade tolerance, maturity age, peak fecundity and dispersal mode), the life-cycle timeline of each species (juvenile phase, reproductive span and the age at which the maximal height is reached), the mean dispersal radius and the height class over each species' lifespan, a heatmap of all traits, a three-dimensional scatter plot with freely selectable axes and the full parameter table.
+
+\paragraph{Forest Simulation.}
+This tab runs the complete yearly model of Section~\ref{sec:modelling} on a random initial forest. The user chooses the number of grid rows and columns, the cell size $\Delta$, the number of simulated years, the number of initial trees, the establishment probability $p_{\text{est}}$ and the shade mortality $\beta$; the resulting forest area is shown below the inputs. After pressing \emph{Run Forest Simulation}, the tab shows the initial and final population, the number of remaining species and the final occupancy of the grid, an animated map of the trees coloured by species and the population of each species over time. The animation can show only every $n$-th year and can draw all trees at the same size instead of scaling them by height class, so that tall crowns do not hide their neighbours. Changing these display options does not rerun the simulation.
 
 \subsection{Tree species parameters}
 The originally defined species parameter table was out of date, and thus the updated (Table~\ref{tab:species_csv}) was provided by the supervisor.

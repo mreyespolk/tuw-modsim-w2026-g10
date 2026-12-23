@@ -1,15 +1,15 @@
 # Fdb version 4
-["bibtex main"] 1798033887.21377 "main.aux" "main.bbl" "main" 1798033904.74835 0
+["bibtex main"] 1798036766.51571 "main.aux" "main.bbl" "main" 1798036769.05546 0
   "./references.bib" 1795102907.46891 2028 2ab76a9b809d338c63b1283a9eeaf1df ""
   "/usr/share/texlive/texmf-dist/bibtex/bst/base/plain.bst" 1292289607 20613 bd3fbfa9f64872b81ac57a0dd2ed855f ""
-  "main.aux" 1798033904.51868 18552 1ca3e539c119d273b6a706bc39de0bc8 "pdflatex"
+  "main.aux" 1798036768.81579 19143 061778333cb5ea0a0198d17618d69f7c "pdflatex"
   (generated)
   "main.bbl"
   "main.blg"
   (rewritten before read)
-["pdflatex"] 1798033902.34027 "/home/mitzalo_reyes/tuw/modeling-simulation-w2026/tuw-modsim-w2026-g10/docs/overleaf/main.tex" "main.pdf" "main" 1798033904.74848 0
+["pdflatex"] 1798036766.6055 "/home/mitzalo_reyes/tuw/modeling-simulation-w2026/tuw-modsim-w2026-g10/docs/overleaf/main.tex" "main.pdf" "main" 1798036769.05559 0
   "/etc/texmf/web2c/texmf.cnf" 1795771848.82909 475 c0e671620eb5563b2130f56340a5fde8 ""
-  "/home/mitzalo_reyes/tuw/modeling-simulation-w2026/tuw-modsim-w2026-g10/docs/overleaf/main.tex" 1798033902.08023 39182 acdf3fa1768e8bc0a50a3fef20d193cb ""
+  "/home/mitzalo_reyes/tuw/modeling-simulation-w2026/tuw-modsim-w2026-g10/docs/overleaf/main.tex" 1798036763.78716 42787 79b6e094be8eee1427a4c67275bb9987 ""
   "/usr/share/texlive/texmf-dist/fonts/map/fontname/texfonts.map" 1577235249 3524 cb3e574dea2d1052e39280babc910dc8 ""
   "/usr/share/texlive/texmf-dist/fonts/tfm/jknappen/ec/ecbx0900.tfm" 1136768653 3584 1a7de6c99457381c64abc1a7c545505f ""
   "/usr/share/texlive/texmf-dist/fonts/tfm/jknappen/ec/ecbx1000.tfm" 1136768653 3584 2d666ecf6d466d8b007246bc2f94d9da ""
@@ -228,11 +228,11 @@
   "images/task4_trait_correlations.pdf" 1798020935.2309 19457 e8948dc63692b6d6e3f2cc005508cb66 ""
   "images/task4_winner_maps.pdf" 1798020935.2309 21247 c1ec7d896fb94c81ba41f558b9925f42 ""
   "images/wind_rose.png" 1797837736.28823 44615 8f06874b5b2eb608bfa6d271cf0e89c5 ""
-  "main.aux" 1798033904.51868 18552 1ca3e539c119d273b6a706bc39de0bc8 "pdflatex"
-  "main.bbl" 1798033887.28175 49 0eba253fc001332e731e8aba3f23127b "bibtex main"
-  "main.out" 1798033903.10578 0 d41d8cd98f00b204e9800998ecf8427e "pdflatex"
-  "main.tex" 1798033902.08023 39182 acdf3fa1768e8bc0a50a3fef20d193cb ""
-  "main.toc" 1798033904.51868 2649 3a1b10a88c90701dd9b1aba3f1d4766e "pdflatex"
+  "main.aux" 1798036768.81579 19143 061778333cb5ea0a0198d17618d69f7c "pdflatex"
+  "main.bbl" 1798036766.59847 49 0eba253fc001332e731e8aba3f23127b "bibtex main"
+  "main.out" 1798036767.40063 0 d41d8cd98f00b204e9800998ecf8427e "pdflatex"
+  "main.tex" 1798036763.78716 42787 79b6e094be8eee1427a4c67275bb9987 ""
+  "main.toc" 1798036768.81951 3035 cad5b26441668cccd8436a9223905c9b "pdflatex"
   "tables/seed_dispersal_montecarlo_results.csv" 1798032894.23241 546 af9f430f358511f53a05b9291437b0ce ""
   "tables/tree_species_config.csv" 1797837736.31123 469 633e4d96eb6a96ec79861c8e8d636fc1 ""
   (generated)

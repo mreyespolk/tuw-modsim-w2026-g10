@@ -29,5 +29,10 @@
 \contentsline {section}{\numberline {5}Statement on the use of AI}{16}{section.5}%
 \contentsline {section}{\numberline {A}Appendix}{17}{appendix.A}%
 \contentsline {subsection}{\numberline {A.1}Interactive Dashboard Structure}{17}{subsection.A.1}%
-\contentsline {subsection}{\numberline {A.2}Tree species parameters}{17}{subsection.A.2}%
+\contentsline {paragraph}{\nonumberline Sidebar.}{17}{paragraph*.48}%
+\contentsline {paragraph}{\nonumberline Seed Shadow Simulation.}{17}{paragraph*.50}%
+\contentsline {paragraph}{\nonumberline Wind Rose.}{17}{paragraph*.52}%
+\contentsline {paragraph}{\nonumberline Species Overview.}{17}{paragraph*.54}%
+\contentsline {paragraph}{\nonumberline Forest Simulation.}{18}{paragraph*.56}%
+\contentsline {subsection}{\numberline {A.2}Tree species parameters}{18}{subsection.A.2}%
 \providecommand \tocbasic@end@toc@file {}\tocbasic@end@toc@file 

@@ -14,14 +14,19 @@
 \contentsline {section}{\numberline {3}Simulation Results}{6}{section.3}%
 \contentsline {subsection}{\numberline {3.1}Species seed shadow simulation}{6}{subsection.3.1}%
 \contentsline {subsection}{\numberline {3.2}Simple forest simulation results}{9}{subsection.3.2}%
-\contentsline {subsection}{\numberline {3.3}Vienna forest simulation results}{9}{subsection.3.3}%
-\contentsline {section}{\numberline {4}Discussion}{9}{section.4}%
-\contentsline {paragraph}{\nonumberline Summary.}{9}{paragraph*.23}%
-\contentsline {paragraph}{\nonumberline Result Interpretation.}{10}{paragraph*.25}%
-\contentsline {paragraph}{\nonumberline Conclusion.}{10}{paragraph*.27}%
-\contentsline {paragraph}{\nonumberline Outlook.}{10}{paragraph*.29}%
-\contentsline {section}{\numberline {5}Statement on the use of AI}{10}{section.5}%
-\contentsline {section}{\numberline {A}Appendix}{11}{appendix.A}%
-\contentsline {subsection}{\numberline {A.1}Interactive Dashboard Structure}{11}{subsection.A.1}%
-\contentsline {subsection}{\numberline {A.2}Tree species parameters}{11}{subsection.A.2}%
+\contentsline {subsection}{\numberline {3.3}Parameter variation}{9}{subsection.3.3}%
+\contentsline {paragraph}{\nonumberline Dominant species after 50 and 250 years.}{10}{paragraph*.23}%
+\contentsline {paragraph}{\nonumberline Sensitivity to small parameter changes.}{11}{paragraph*.27}%
+\contentsline {paragraph}{\nonumberline Effect of seeds lost outside the grid.}{13}{paragraph*.31}%
+\contentsline {paragraph}{\nonumberline Is the loss of seeds realistic?}{13}{paragraph*.35}%
+\contentsline {subsection}{\numberline {3.4}Vienna forest simulation results}{15}{subsection.3.4}%
+\contentsline {section}{\numberline {4}Discussion}{15}{section.4}%
+\contentsline {paragraph}{\nonumberline Summary.}{15}{paragraph*.37}%
+\contentsline {paragraph}{\nonumberline Result Interpretation.}{15}{paragraph*.39}%
+\contentsline {paragraph}{\nonumberline Conclusion.}{15}{paragraph*.41}%
+\contentsline {paragraph}{\nonumberline Outlook.}{15}{paragraph*.43}%
+\contentsline {section}{\numberline {5}Statement on the use of AI}{15}{section.5}%
+\contentsline {section}{\numberline {A}Appendix}{16}{appendix.A}%
+\contentsline {subsection}{\numberline {A.1}Interactive Dashboard Structure}{16}{subsection.A.1}%
+\contentsline {subsection}{\numberline {A.2}Tree species parameters}{16}{subsection.A.2}%
 \providecommand \tocbasic@end@toc@file {}\tocbasic@end@toc@file 

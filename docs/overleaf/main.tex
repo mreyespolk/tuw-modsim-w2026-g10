@@ -410,6 +410,96 @@ We evaluated the seed shadows for a single tree of each species under Vienna's w
 \subsection{Simple forest simulation results}
 \todo{add results}
 
+\subsection{Parameter variation}
+\label{sec:parameter_variation}
+
+To study how the outcome depends on the model parameters, we varied the wind strength $s$ and the shade mortality $\beta$. Every run starts from a random initial forest as in the simple forest simulation: 7.5\,\% of the cells of a $100 \times 100$ grid ($500\,\text{m} \times 500\,\text{m}$, $\Delta = 5$\,m) hold a tree of random species and height class, with $p_{\text{est}} = 0.5$. We call the species with the most trees at a given year the \emph{winner} of a run, and the share of runs a species wins its \emph{win probability}, reported with a 95\,\% Wilson confidence interval. The sweep covers $s \in \{2, 5, 10, 20, 30\}$ and $\beta \in \{0, 0.15, 0.3, 0.6, 1\}$ with 16 runs of 250 years per setting. Runs with the same seed start from the same initial forest in every setting, so differences between settings come from the parameters and not from different starting forests. The simulations are run by \texttt{task4.py} and analysed in \texttt{task4.ipynb}.
+
+\paragraph{Dominant species after 50 and 250 years.}
+Figure~\ref{fig:task4_winner_maps} shows the most likely winner of every setting.
+\begin{itemize}
+    \item \textbf{After 50 years the pioneers lead.} With weak wind ($s \leq 5$), Pappel wins 94--100\,\% of the runs: it grows fast ($T = 5$), matures early ($A = 8$) and spreads its seeds farthest. From $s = 10$ on, Ahorn is the most likely winner, but only narrowly: at $s = 10$, $\beta = 0.3$ Ahorn holds 19.3\,\% of the trees and Pappel 18.1\,\%. The shade mortality hardly changes the winner after 50 years.
+    \item \textbf{After 250 years Ahorn dominates} for every $s \geq 5$, with 44--51\,\% of the trees at $\beta = 0.3$; Buche is second with 20--26\,\%. Short-lived and shade-intolerant species fade (at $s = 10$, $\beta = 0.3$: Pappel 7\,\%, Akazie and Zürgelbaum almost none). Only very weak wind ($s = 2$) lets another species win: Buche for $\beta \geq 0.3$, Platane for $\beta = 0$.
+    \item \textbf{Shade mortality decides who survives in the long run.} At $s = 10$, raising $\beta$ from 0 to 0.3 changes the shares after 250 years from 23\,\% to 51\,\% for Ahorn, 9\,\% to 20\,\% for Buche, 13\,\% to 3\,\% for Platane and 3\,\% to 0.1\,\% for Akazie.
+\end{itemize}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{images/task4_winner_maps.pdf}
+    \caption{Most likely winner per setting after 50 (left) and 250 years (right) with its win probability ($100 \times 100$ grid, 16 runs per setting). Grey: two species win equally often.}
+    \label{fig:task4_winner_maps}
+\end{figure}
+
+To see whether dispersal or shade tolerance decides the success, we ranked the 11 species by their mean share for every setting and year, and compared this ranking with their shade tolerance $\tau$ and with their mean dispersal distance $\bar{r}$ at the maximal height class under that setting's $s$ (Spearman rank correlation $\rho$, Figure~\ref{fig:task4_trait_correlations}). After 50 years the share goes with the dispersal distance ($\rho \approx 0.3$--$0.55$); without shade mortality it even goes against shade tolerance ($\rho = -0.45$ at $s = 2$, $\beta = 0$). After 250 years and with $\beta > 0$, shade tolerance is the steadier link ($\rho \approx 0.45$--$0.52$ for every $s$), while the link with dispersal grows with the wind, from $\rho = 0.1$ at $s = 2$ to $0.45$ at $s \geq 20$. With only 11 species, $|\rho|$ would have to reach about 0.6 to be clearly distinguishable from chance, and no correlation does; the results are therefore trends. They suggest that \textbf{dispersal decides the early success and shade tolerance the long-term success}, but no single trait decides: the winner Ahorn combines high shade tolerance ($\tau = 0.8$), a long life span and wind dispersal. Buche is even more shade-tolerant ($\tau = 0.89$), but its seeds are carried only short distances by animals and it grows slowly ($A = 30$, $T = 18$); it wins only when the wind is too weak for the wind-dispersed species to spread.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{images/task4_trait_correlations.pdf}
+    \caption{Spearman correlation between the species' mean share and their shade tolerance $\tau$ (green) or mean dispersal distance $\bar{r}$ (blue), after 50 (dashed) and 250 years (solid), along $s$ at $\beta = 0.3$ (left) and along $\beta$ at $s = 10$ (right).}
+    \label{fig:task4_trait_correlations}
+\end{figure}
+
+\paragraph{Sensitivity to small parameter changes.}
+We compared \emph{neighbouring settings}, i.e.\ settings one step apart in one parameter, and searched for pairs whose most likely winner differs. Such a change counts as significant if, for the old or the new winner, the 95\,\% confidence intervals at the two settings do not overlap; otherwise it may be random variation between runs. The sweep found three groups of changes, which we simulated again in finer steps and with more runs: $s \in \{5, \dots, 10\}$, $\beta \in \{0, 0.3, 1\}$ with 32 runs of 50 years, and $s \in \{2, \dots, 5\}$, $\beta \in \{0, 0.05, \dots, 0.3\}$ with 24 runs of 250 years. As $s$ is an integer, steps of 1 are the finest possible.
+\begin{itemize}
+    \item \textbf{After 50 years the change from Pappel to Ahorn with growing wind is gradual} (Figure~\ref{fig:task4_refine_year50}). At $\beta = 0.3$, Pappel's win probability falls from 100\,\% at $s = 5$ to 91\,\%, 81\,\%, 62\,\% and 44\,\% at $s = 6$, 7, 8 and 9--10; no single step is significant. The switch moves to weaker wind when $\beta$ grows: it lies between $s = 9$ and 10 at $\beta = 0$, between 8 and 9 at $\beta = 0.3$ and between 7 and 8 at $\beta = 1$.
+    \item \textbf{After 250 years, $s = 2 \rightarrow 3$ is a tipping point} (Figure~\ref{fig:task4_refine_year250}). One step of wind strength changes the long-term winner from Buche (75--88\,\% of the runs for $\beta \geq 0.25$), Platane ($\beta = 0$) or Pappel ($\beta = 0.05$) to Ahorn, which wins everywhere from $s = 3$ on. The change is significant for 4 of the 7 values of $\beta$; at $\beta = 0.3$, for example, Buche's win probability drops from 88\,\% to 12\,\%. With $s = 2$ the wind-dispersed seeds land close to the parent tree; one step more and Ahorn spreads fast enough to take over.
+    \item \textbf{With weak wind the outcome is fragile.} At $s = 2$ the winner changes three times as $\beta$ grows from 0 to 0.3: Platane ($\beta = 0$), Pappel (0.05), Ahorn (0.10--0.20) and Buche (0.25--0.30). Only the change from Platane to Pappel is significant (58\,\% $\rightarrow$ 0\,\%); the other two are close races.
+\end{itemize}
+In total 30 changes were tested, so a single borderline significant change may be due to chance; the large ones, such as 88\,\% $\rightarrow$ 12\,\%, are far beyond that.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{images/task4_refine_year50.pdf}
+    \caption{Refined sweep after 50 years (32 runs per setting): most likely winner (left) and win probability of Pappel and Ahorn with 95\,\% confidence band along $s$ at $\beta = 0.3$ (right).}
+    \label{fig:task4_refine_year50}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{images/task4_refine_year250.pdf}
+    \caption{Refined sweep after 250 years (24 runs per setting): most likely winner (left), win probabilities with 95\,\% confidence band along $s$ at $\beta = 0.3$ (middle) and along $\beta$ at $s = 2$ (right).}
+    \label{fig:task4_refine_year250}
+\end{figure}
+
+\paragraph{Effect of seeds lost outside the grid.}
+To measure the effect of the seeds that land outside the grid and are lost, we simulated square grids of 25, 50, 100 and 200 cells per side (125\,m to 1\,km) at $s = 10$ and $s = 30$, $\beta = 0.3$, with 16 runs of 250 years each. On a smaller grid a larger part of the forest lies near the border.
+\begin{itemize}
+    \item \textbf{The loss depends on the grid size and on the dispersal distance} (Figure~\ref{fig:task4_seed_loss}). Doubling the side of the grid roughly halves the loss. Wind-dispersed species lose most, the more the stronger the wind: at $s = 30$ Pappel loses 91\,\% of its seeds on the $25 \times 25$ grid and still 53\,\% on the $200 \times 200$ grid. For animal- and gravity-dispersed species the wind does not matter; those with a short reach (Akazie, Kastanie, Buche: 10--30\,m) lose 2--27\,\%, Kirsche and Zürgelbaum (60\,m) lose 8--47\,\%.
+    \item \textbf{The loss changes the winner} (Table~\ref{tab:task4_grid_size}). Small grids with strong wind favour species whose seeds stay close: on the $25 \times 25$ and $50 \times 50$ grids at $s = 30$, Kirsche leads after 50 years and Buche after 250 years (Buche 44\,\% against Ahorn 27\,\% of the trees on $25 \times 25$, but 22\,\% against 50\,\% on $200 \times 200$). Pappel's share after 50 years at $s = 10$ grows from 10\,\% on the smallest to 21\,\% on the largest grid, where it wins every run while Ahorn leads on $100 \times 100$. The results on the $100 \times 100$ grid above therefore understate the species with long-distance wind dispersal, and the switch from Pappel to Ahorn after 50 years appears at weaker wind than it would on a larger area. Ahorn's dominance after 250 years holds on all grids of $100 \times 100$ cells and more.
+    \item \textbf{Near the edge itself the species mix differs little}, within about $\pm 5$ percentage points between the outer 50\,m and the interior. The loss acts on the whole grid, because the mean dispersal distances (tens to hundreds of metres) are a large fraction of its width.
+\end{itemize}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{images/task4_seed_loss.pdf}
+    \caption{Share of the seeds produced over 250 years that land outside the grid, per species and grid size, at $s = 10$ (left) and $s = 30$ (right), $\beta = 0.3$.}
+    \label{fig:task4_seed_loss}
+\end{figure}
+
+\begin{table}[htbp]
+    \centering
+    \begin{tabular}{rcccc}
+        \toprule
+         & \multicolumn{2}{c}{$s = 10$} & \multicolumn{2}{c}{$s = 30$} \\
+        \cmidrule(lr){2-3} \cmidrule(lr){4-5}
+        \textbf{Grid size} & \textbf{50 years} & \textbf{250 years} & \textbf{50 years} & \textbf{250 years} \\
+        \midrule
+        $25 \times 25$   & Ahorn 56\,\%   & Ahorn 75\,\%  & Kirsche 56\,\% & Buche 62\,\% \\
+        $50 \times 50$   & Ahorn 62\,\%   & Ahorn 94\,\%  & Kirsche 69\,\% & Buche 62\,\% \\
+        $100 \times 100$ & Ahorn 62\,\%   & Ahorn 100\,\% & Ahorn 56\,\%   & Ahorn 100\,\% \\
+        $200 \times 200$ & Pappel 100\,\% & Ahorn 100\,\% & Ahorn 100\,\%  & Ahorn 100\,\% \\
+        \bottomrule
+    \end{tabular}
+    \caption{Most likely winner and its win probability by grid size ($\beta = 0.3$, 16 runs each).}
+    \label{tab:task4_grid_size}
+\end{table}
+
+\paragraph{Is the loss of seeds realistic?}
+For the scenario of this project it is mostly not. If all people left Vienna, the land around any area would also turn into forest, and the seeds leaving the area would be balanced by seeds arriving from outside. Losing them turns the simulated area into an island and works against the species whose seeds fly far. This is realistic only for a truly isolated patch, such as a forest surrounded by water or by land on which nothing can grow. More realistic alternatives are to simulate a buffer zone around the area of interest and to analyse only its centre, to simulate a much larger area, or to let seeds re-enter from the opposite side of the grid (periodic boundary). This is relevant for the Vienna simulation: a single district is only one to two kilometres across, so its results will favour species with a short dispersal reach.
+
+\FloatBarrier
+
 \subsection{Vienna forest simulation results}
 \todo{add results}
 

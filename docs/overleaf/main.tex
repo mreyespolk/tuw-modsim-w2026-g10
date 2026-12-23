@@ -109,12 +109,28 @@ k(a_i) = \min\!\left(K, \left\lfloor \frac{a_i}{T} \right\rfloor \right).
 \end{equation}
 When initializing an agent solely from a known height class $k_i$, its baseline age is estimated as $a_{\text{est}} = k_i \cdot T$.
 
-\todo{Describe mortality when implemented.}
+\paragraph{Mortality.}
+Every living tree may die once per year, after it has grown. Its annual mortality probability combines a background term, given by the inverse of the species' mean lifespan $L$, with a shade term, scaled by the global shade mortality $\beta \in [0, 1]$ and reduced by the species' shade tolerance $\ta$:
+\begin{equation}
+\label{eq:mortality}
+p_{\text{death}, i} = \min\!\left(1,\; \frac{1}{L} + \beta \, (1 - \ta) \, S_i \right).
+\end{equation}
+The shade $S_i \in [0, 1]$ of the cell occupied by tree $i$ is the fraction of its eight Moore neighbours that hold a tree taller than tree $i$:
+\begin{equation}
+\label{eq:shade}
+S_i = \frac{1}{8} \sum_{j \in \mathcal{M}(i)} \mathbf{1}\!\left[k_j > k_i\right],
+\end{equation}
+where $\mathcal{M}(i)$ is the set of occupied neighbouring cells. For an empty cell the comparison is made against $k = 0$. Neighbours outside the grid count as empty, so the denominator is always $8$ and trees at the edge receive less shade. A tree dies if a uniform draw $u_i \sim \mathcal{U}(0, 1)$ satisfies $u_i < p_{\text{death}, i}$. Mortality is evaluated simultaneously: the shade of every cell is computed once, from the state after growth and before any tree dies, and all dead trees are removed together. A tree that dies in a given year therefore still shades its neighbours in that year. Dead trees are removed from the grid, which frees their cell for establishment in the following year.
 
 \paragraph{Agent positioning.}
 Each tree agent $i$ is represented at an exact metric position $(x_i, y_i) \in \R^2$ (with $+x$ pointing East and $+y$ pointing North), which is then mapped onto a grid of cells of a given edge length $\Delta$.
 
-\todo{Describe x,y mapping to grid coords when implemented.}
+The forest is a rectangular grid of $R$ rows and $C$ columns covering the region $[0, C\Delta) \times [0, R\Delta)$, with the origin at the south-west corner. A position is mapped to its cell (row $r_i$, column $c_i$) by
+\begin{equation}
+\label{eq:cell_mapping}
+(r_i, c_i) = \left( \left\lfloor \frac{y_i}{\Delta} \right\rfloor,\; \left\lfloor \frac{x_i}{\Delta} \right\rfloor \right),
+\end{equation}
+so that rows grow northwards and columns eastwards. A cell lies inside the grid if $0 \le r_i < R$ and $0 \le c_i < C$, and each cell holds at most one tree. The grid is used only for the local rules: occupancy, shade (Eq.~\ref{eq:shade}) and the loss of seeds that land outside the grid. The tree keeps its exact position. Seeds are dispersed from the parent's exact $(x_i, y_i)$ and not from its cell centre, and a seedling is created at the exact landing position $(x_{\text{land}, j}, y_{\text{land}, j})$ of the seed it grew from (Eq.~\ref{eq:landing_coords}). Trees of a random initial forest have no measured position, so they are placed at the centre of their cell, $\big((c + \tfrac{1}{2})\Delta, (r + \tfrac{1}{2})\Delta\big)$.
 
 \paragraph{Seed Production.}
 A tree produces seeds only once it has reached reproductive maturity ($a_i \ge A$). For each species the height-adjusted expected seed output is $\la_i = \p \cdot k_i$ where $\p$ is the species fecundity, and the actual annual seed count $N_{\text{seeds}, i}$ is drawn from a Poisson distribution:
@@ -198,14 +214,19 @@ Species parameters are loaded from \texttt{data/tree\_species\_config.csv} and v
 Default random seed & $10$ & \texttt{DEFAULT\_RANDOM\_SEED} \\
 Default height class $k$ & $4$ & \texttt{DEFAULT\_HEIGHT\_CLASS} \\
 Default wind strength $s$ & $10$ & \texttt{DEFAULT\_WIND\_STRENGTH} \\
+Default wind rose & \begin{tabular}[t]{@{}l@{}}$(0.06, 0.05, 0.06, 0.18,$\\ $\phantom{(}0.07, 0.06, 0.30, 0.22)$\end{tabular} & \texttt{DEFAULT\_WIND\_ROSE} \\
+Establishment probability $p_{\text{est}}$ & $0.5$ & \texttt{DEFAULT\_ESTABLISHMENT\_PROBABILITY} \\
+Shade mortality $\beta$ & $0.3$ & \texttt{DEFAULT\_SHADE\_MORTALITY} \\
+Cell edge length $\Delta$ & $5$\,m & \texttt{DEFAULT\_CELL\_SIZE} \\
+Grid size $R \times C$ & $100 \times 100$ & \texttt{DEFAULT\_ROWS}, \texttt{DEFAULT\_COLS} \\
+Initial forest coverage & $7.5\,\%$ & \texttt{DEFAULT\_INITIAL\_COVERAGE\_PCT} \\
+Forest simulation length & $250$ yr & \texttt{DEFAULT\_FOREST\_SIMULATION\_YEARS} \\
 MC instances & & \\
 \hspace{1.2em}Seed dispersal & $1000$ & \texttt{DEFAULT\_SEED\_DISPERSAL\_SIMULATION\_INSTANCES} \\
-\hspace{1.2em}\todo{add if relevant} & \todo{add if relevant} & \todo{add if relevant} \\
-Default wind rose & $(0.06, 0.05, 0.06, 0.18, 0.07, 0.06, 0.30, 0.22)$ & \texttt{DEFAULT\_WIND\_ROSE} \\
-\todo{add if relevant} & \todo{add if relevant} & \todo{add if relevant} \\
+\hspace{1.2em}Forest runs per setting & $16$ & \texttt{DEFAULT\_RUNS} \\
 \bottomrule
 \end{tabular}
-\caption{Default environment, simulation, and geospatial configuration values.}
+\caption{Default environment, simulation, and grid configuration values. The wind rose lists the sector probabilities in the order N, NE, E, SE, S, SW, W, NW.}
 \label{tab:env_defaults}
 \end{table}
 
@@ -213,74 +234,136 @@ Default wind rose & $(0.06, 0.05, 0.06, 0.18, 0.07, 0.06, 0.30, 0.22)$ & \texttt
 \subsection{Implementation}
 \label{sec:implementation}
 
-The codebase is organized as a modular Python package (\texttt{src/tree\_propagation/}) paired with an interactive Streamlit dashboard (\texttt{app.py}) and auxiliary analytics notebooks:
+The model is implemented as a Python package (\texttt{src/tree\_propagation/}), accompanied by an interactive dashboard (\texttt{app.py}), scripts that run the forest simulations (\texttt{task2.py}, \texttt{task4.py}) and notebooks that analyse the results (\texttt{task1.ipynb}, \texttt{task3.ipynb}, \texttt{task4.ipynb}). Every simulation is started from a fixed random seed, so all results can be reproduced exactly.
 \begin{itemize}
-    \item \textbf{Core Domain:} \todo{Describe agents, grids and configurations code structure}. 
-    
-    Code Block~\ref{src:snip1} illustrates placeholder functionality from 
+    \item \textbf{Core Domain:} The model components of Section~\ref{sec:modelling} map directly onto the code. The species parameters are read from the species CSV and checked against the constraints of Table~\ref{tab:species_schema}. A tree agent knows its species, age, height class and position, and can grow, produce and disperse seeds, and evaluate its probability of dying (Eq.~\ref{eq:mortality}). The forest grid assigns trees to cells (Eq.~\ref{eq:cell_mapping}), ensures that each cell holds at most one tree and computes the shade of each cell (Eq.~\ref{eq:shade}). The global parameters, such as wind strength, wind rose, establishment probability and shade mortality, are collected in one environment object, so that a simulation can be repeated under different conditions by changing only this object.
 
-    \texttt{src/tree\_propagation/PLACEHOLDER.py}.
-    \item \textbf{Simulations:} \todo{Describe simulation code structure.}
-    
-    Code Block~\ref{src:snip2} illustrates placeholder functionality from 
+    Code Block~\ref{src:snip1} shows how the mortality probability is computed in \path{src/tree_propagation/agent.py}.
 
-    \texttt{src/tree\_propagation/PLACEHOLDER.py}.
-    \item \textbf{Metrics:} \todo{Describe metrics code structure.}
-    
-    Code Block~\ref{src:snip3} illustrates placeholder functionality from 
-
-    \texttt{src/tree\_propagation/PLACEHOLDER.py}.
-    \item \textbf{Visualization:} \todo{Describe visualization code structure.}
-    
-    Code Block~\ref{src:snip4} illustrates placeholder functionality from 
-
-    \texttt{src/tree\_propagation/visualization/PLACEHOLDER.py}.
-    \item \textbf{App:} \todo{Describe app structure.}
-
-    Code Block~\ref{src:snip5} illustrates placeholder functionality from 
-    \texttt{app.py}.
-\end{itemize}
-
+\begin{minipage}{\linewidth}
 \begin{lstlisting}[
-  caption={PLACEHOLDER snippet 1},
+  caption={Mortality probability of a tree (shortened).},
   label={src:snip1}
 ]
-print("Hello world!")
+def mortality_probability(self, shade, environment_state):
+    """Calculate the annual mortality probability."""
+    background_mortality = 1 / self.species_config.mean_life_span
+    shade_mortality = (
+        environment_state.shade_mortality
+        * (1 - self.species_config.shade_tolerance)
+        * shade
+    )
+    return min(1.0, background_mortality + shade_mortality)
 \end{lstlisting}
+\end{minipage}
+    \item \textbf{Simulations:} Two simulations are provided. The seed dispersal simulation lets a single tree disperse seeds over $N$ Monte Carlo instances and records where they land; it produces the seed shadows of Section~\ref{sec:seed_shadow_results}. The forest simulation advances the whole forest one year at a time through seed production and dispersal, establishment, growth and mortality, and records the state of the forest after every year. For the parameter study, many independent forest runs with different seeds are carried out for every parameter setting and can be distributed over several processor cores; the results do not depend on how many cores are used.
 
+    Code Block~\ref{src:snip2} shows one simulated year from \path{src/tree_propagation/simulation.py}.
+
+\begin{minipage}{\linewidth}
 \begin{lstlisting}[
-  caption={PLACEHOLDER snippet 2},
+  caption={One simulated year of the forest (shortened).},
   label={src:snip2}
 ]
-print("Hello world!")
-\end{lstlisting}
+def step(self) -> ForestYearStatistics:
+    """Simulate one complete year."""
+    seeds = self._produce_and_disperse_seeds()
+    newborns = self._establish_seeds(seeds)
+    self._grow_trees()
+    deaths = self._apply_mortality()
+    self.current_year += 1
 
+    statistics = ForestYearStatistics(
+        year=self.current_year,
+        seeds_produced=len(seeds),
+        births=len(newborns),
+        deaths=deaths,
+        population=len(self.forest),
+        ...
+    )
+    self.statistics.append(statistics)
+    self._record_snapshot()
+    return statistics
+\end{lstlisting}
+\end{minipage}
+    \item \textbf{Metrics:} For the seed shadows, the simulated dispersal distances are compared with the theoretical exponential distribution, both through the mean distance and a Kolmogorov--Smirnov test. For the forest runs, the number of trees per species and the number of seeds produced and lost outside the grid are recorded every year. From these, the occupancy of the grid, the share and cover of each species and the year in which a species colonises the forest are derived. Over the Monte Carlo runs of a setting, the metrics are summarised by quantiles, and the winning species of each run is determined, giving win probabilities with 95\,\% Wilson confidence intervals.
+
+    Code Block~\ref{src:snip3} shows how the winner of each run is determined in \path{src/tree_propagation/metrics_tracker.py}.
+
+\begin{minipage}{\linewidth}
 \begin{lstlisting}[
-  caption={PLACEHOLDER snippet 3},
+  caption={Winner of every Monte Carlo run (shortened).},
   label={src:snip3}
 ]
-print("Hello world!")
+def winners(self, year: int) -> pd.Series:
+    """Species with the most trees in every run at `year`."""
+    idx = np.flatnonzero(self.years == year)
+    counts = self._stack("species_counts")[:, idx[0], :]  # runs x species
+    top = counts.max(axis=1, keepdims=True)
+    labels = []
+    for row, best in zip(counts, top[:, 0], strict=True):
+        leaders = np.flatnonzero(row == best)
+        if best == 0:
+            labels.append(EMPTY_LABEL)
+        elif leaders.size > 1:
+            labels.append(TIE_LABEL)
+        else:
+            labels.append(self.species_names[leaders[0]])
+    return pd.Series(labels, index=pd.Index(self.seeds, name="seed"))
 \end{lstlisting}
+\end{minipage}
+    \item \textbf{Visualization:} The plots are produced with two libraries: Matplotlib for the static report figures and animated GIFs of the forest, and Plotly for the interactive figures of the dashboard. Shared computations, such as converting the tree positions of a forest into a map of species and heights, are kept separate from the plotting code, so that both libraries draw the same picture.
 
+    Code Block~\ref{src:snip4} shows how a forest is converted into a grid map in \path{src/tree_propagation/visualization/common.py}.
+
+\begin{minipage}{\linewidth}
 \begin{lstlisting}[
-  caption={PLACEHOLDER snippet 4},
+  caption={Converting a forest snapshot into a grid map (shortened).},
   label={src:snip4}
 ]
-print("Hello world!")
-\end{lstlisting}
+row_idx = np.floor(ys / cell_size).astype(np.intp)
+col_idx = np.floor(xs / cell_size).astype(np.intp)
+inside = ((row_idx >= 0) & (row_idx < rows)
+          & (col_idx >= 0) & (col_idx < cols))
 
+species_grid[row_idx[inside], col_idx[inside]] = species[inside]
+height_grid[row_idx[inside], col_idx[inside]] = heights[inside]
+return species_grid, height_grid
+\end{lstlisting}
+\end{minipage}
+    \item \textbf{App:} The Streamlit dashboard lets the user explore the model without writing code. The global parameters (random seed, wind strength, number of Monte Carlo instances) are set in a sidebar, and four tabs show the seed shadows of three species side by side, the wind rose, an overview of the species traits, and a full forest simulation with an animated map and the population of each species over time. The dashboard is described in Appendix~\ref{sec:app}.
+
+    Code Block~\ref{src:snip5} shows the tab layout from \texttt{app.py}.
+
+\begin{minipage}{\linewidth}
 \begin{lstlisting}[
-  caption={PLACEHOLDER snippet 5},
+  caption={Tab layout of the Streamlit dashboard.},
   label={src:snip5}
 ]
-print("Hello world!")
+controls = render_sidebar()
+
+tab_sim, tab_wind, tab_species, tab_forest = st.tabs([
+    "Seed Shadow Simulation", "Wind Rose",
+    "Species Overview", "Forest Simulation",
+])
+with tab_sim:
+    render_seed_shadow_tab(configs, controls)
+with tab_wind:
+    render_wind_tab(DEFAULT_WIND_ROSE)
+with tab_species:
+    render_species_overview_tab(configs, controls)
+with tab_forest:
+    render_forest_simulation_tab(configs, controls)
 \end{lstlisting}
+\end{minipage}
+\end{itemize}
 
 \section{Simulation Results}
 
 In order to guarantee reproducibility, for all stochastic processes we use the default seed from Table~\ref{tab:env_defaults}.
 
 \subsection{Species seed shadow simulation}
+\label{sec:seed_shadow_results}
 We evaluated the seed shadows for a single tree of each species under Vienna's wind rose (Figure~\ref{fig:wind_rose}) at default wind strength $s = 10$ and height class $k = 4$ over $N = 1000$ simulations.
 
 \begin{figure}[!ht]
@@ -529,6 +612,7 @@ Large language model Gemini was used for a documentation assistant, for refactor
 \appendix
 \section{Appendix}
 \subsection{Interactive Dashboard Structure}
+\label{sec:app}
 \todo{Describe interactive app and usage.}
 
 \subsection{Tree species parameters}

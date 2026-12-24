@@ -174,3 +174,30 @@ def test_no_share_panel_by_default():
     assert len(plt.gcf().axes) == 1
 
 # endregion
+
+
+# region Static forest maps
+
+def test_plot_forest_map_is_shifted_by_origin():
+    snapshot = ForestSnapshot(year=0, trees=(TreeSnapshot("Ahorn", 60, 5, 2.5, 2.5),))
+
+    ax = vmpl.plot_forest_map(snapshot, 2, 3, 5.0, SPECIES, origin=(100.0, 50.0))
+
+    image = ax.images[0]
+    assert image.origin == "lower"
+    assert tuple(image.get_extent()) == (100.0, 115.0, 50.0, 60.0)
+    np.testing.assert_allclose(image.get_array()[0, 0], hex_to_rgb(SPECIES_COLORS["Ahorn"]))
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == list(SPECIES)
+
+
+def test_plot_forest_points_shifts_and_colours_trees():
+    snapshot = ForestSnapshot(year=0, trees=(TreeSnapshot("Ahorn", 60, 5, 1.0, 2.0),))
+
+    ax = vmpl.plot_forest_points(snapshot, origin=(10.0, 20.0))
+
+    points = ax.collections[0]
+    np.testing.assert_allclose(points.get_offsets(), [[11.0, 22.0]])
+    np.testing.assert_allclose(points.get_facecolors()[0, :3], hex_to_rgb(SPECIES_COLORS["Ahorn"]))
+    assert ax.get_legend() is None
+
+# endregion

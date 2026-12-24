@@ -20,7 +20,6 @@ from tree_propagation.models import (
     ForestSnapshot,
     ForestYearStatistics,
     SeedShadowResult,
-    TreeSnapshot,
 )
 from tree_propagation.species_config import SpeciesConfig
 
@@ -210,23 +209,7 @@ class ForestSimulation:
     def _record_snapshot(self) -> None:
         """Record the current forest without mutable agent references."""
 
-        trees = tuple(
-            TreeSnapshot(
-                species=tree.species_config.species_name,
-                age=tree.age,
-                height_class=tree.height_class,
-                x=tree.x,
-                y=tree.y,
-            )
-            for tree in self.forest.trees()
-        )
-
-        self.history.append(
-            ForestSnapshot(
-                year=self.current_year,
-                trees=trees,
-            )
-        )
+        self.history.append(self.forest.snapshot(self.current_year))
 
     def _produce_and_disperse_seeds(self) -> SeedBatch:
         """Produce and disperse seeds from the current population (state at the start of the year)."""

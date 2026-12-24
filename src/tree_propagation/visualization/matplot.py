@@ -616,10 +616,7 @@ def animate_forest_heatmap(
     shade_by_height = max_height_classes is not None
     fig, ax, share_ax = _new_forest_axes(
         rows, cols, cell_size,
-        legend_handles=[
-            Patch(facecolor=SPECIES_COLORS.get(name, "#888888"), edgecolor="none", label=name)
-            for name in species_names
-        ],
+        legend_handles=species_legend_handles(species_names),
         legend_title="Species\n(lighter = shorter)" if shade_by_height else "Species",
         figsize=figsize,
         show_cell_grid=False,
@@ -649,5 +646,95 @@ def animate_forest_heatmap(
 
     update(0)
     return FuncAnimation(fig, update, frames=len(frames), interval=interval_ms, blit=False)
+
+# endregion
+
+
+# region Static forest maps
+
+def species_legend_handles(species_names: Sequence[str]) -> list[Patch]:
+    """One colour patch per species, for map legends."""
+
+    return [
+        Patch(facecolor=SPECIES_COLORS.get(name, "#888888"), edgecolor="none", label=name)
+        for name in species_names
+    ]
+
+
+def plot_forest_map(
+    snapshot: ForestSnapshot,
+    rows: int,
+    cols: int,
+    cell_size: float,
+    species_names: Sequence[str],
+    max_height_classes: Sequence[int] | None = None,
+    origin: tuple[float, float] = (0.0, 0.0),
+    ax: plt.Axes | None = None,  # type: ignore
+    title: str | None = None,
+    legend: bool = True,
+) -> plt.Axes:  # type: ignore
+    """Draw one snapshot as a cell map (the still counterpart of `animate_forest_heatmap`).
+
+    Every occupied cell takes its tree's species colour, lighter for shorter trees when
+    `max_height_classes` is given. Axes are in metres, shifted by `origin` (the position of the grid's
+    lower-left corner, e.g. in register coordinates). North is up.
+    """
+
+    if ax is None:
+        _fig, ax = plt.subplots(figsize=FOREST_FIGSIZE, facecolor="#FFFFFF")
+
+    species_grid, height_grid = forest_snapshot_grids(snapshot, rows, cols, cell_size, species_names)
+    rgb = forest_heatmap_rgb(species_grid, height_grid, species_names, max_height_classes)
+
+    x0, y0 = origin
+    ax.imshow(
+        rgb,
+        origin="lower",
+        extent=(x0, x0 + cols * cell_size, y0, y0 + rows * cell_size),
+        interpolation="nearest",
+    )
+    ax.set(xlabel="East [m]", ylabel="North [m]",
+           title=title if title is not None else f"Year {snapshot.year} | {snapshot.population} trees")
+    if legend:
+        ax.legend(
+            handles=species_legend_handles(species_names),
+            title="Species\n(lighter = shorter)" if max_height_classes is not None else "Species",
+            loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False,
+        )
+    return ax
+
+
+def plot_forest_points(
+    snapshot: ForestSnapshot,
+    origin: tuple[float, float] = (0.0, 0.0),
+    ax: plt.Axes | None = None,  # type: ignore
+    marker_size: float = 0.2,
+    title: str | None = None,
+    legend_species: Sequence[str] | None = None,
+) -> plt.Axes:  # type: ignore
+    """Draw one snapshot as one point per tree in its species colour, shifted by `origin`.
+
+    Meant for areas too large for a cell map (e.g. the whole city). Pass `legend_species` to add a
+    species legend.
+    """
+
+    if ax is None:
+        _fig, ax = plt.subplots(figsize=FOREST_FIGSIZE, facecolor="#FFFFFF")
+
+    trees = snapshot.trees
+    x0, y0 = origin
+    ax.scatter(
+        [tree.x + x0 for tree in trees],
+        [tree.y + y0 for tree in trees],
+        c=[SPECIES_COLORS.get(tree.species, "#888888") for tree in trees],
+        s=marker_size, linewidths=0, rasterized=True,
+    )
+    ax.set_aspect("equal")
+    ax.set(xlabel="East [m]", ylabel="North [m]",
+           title=title if title is not None else f"Year {snapshot.year} | {snapshot.population} trees")
+    if legend_species is not None:
+        ax.legend(handles=species_legend_handles(legend_species), title="Species",
+                  loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False)
+    return ax
 
 # endregion

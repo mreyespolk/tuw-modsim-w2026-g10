@@ -266,3 +266,16 @@ def test_height_grid_and_tree_cells(ahorn_species_config):
     np.testing.assert_array_equal(forest.height_grid(), [[-1, 0, -1], [-1, -1, 4]])
     assert [cell for cell, _ in forest.tree_cells()] == [(0, 1), (1, 2)]
     assert [tree for _, tree in forest.tree_cells()] == list(forest.trees())
+
+
+def test_snapshot_copies_trees(ahorn_species_config):
+    forest = ForestGrid(2, 2)
+    forest.add_tree(TreeAgent.from_height_class(ahorn_species_config, 2, x=7.5, y=2.5))
+
+    snapshot = forest.snapshot(year=3)
+
+    assert snapshot.year == 3
+    assert snapshot.species_counts == {"Ahorn": 1}
+    (tree,) = snapshot.trees
+    age = 2 * ahorn_species_config.years_per_height_class
+    assert (tree.height_class, tree.age, tree.x, tree.y) == (2, age, 7.5, 2.5)

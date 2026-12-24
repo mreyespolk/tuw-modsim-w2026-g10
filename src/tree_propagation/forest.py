@@ -5,6 +5,7 @@ import numpy as np
 
 import tree_propagation.type_validation as validation
 from tree_propagation.agent import TreeAgent
+from tree_propagation.models import ForestSnapshot, TreeSnapshot
 from tree_propagation.species_config import SpeciesConfig
 from tree_propagation.types import AgentStatus
 
@@ -142,6 +143,23 @@ class ForestGrid:
         """Return a snapshot of ``(cell, tree)`` pairs, in the same order as `trees()`."""
 
         return tuple(self._trees.items())
+
+    def snapshot(self, year: int = 0) -> ForestSnapshot:
+        """Immutable copy of the current trees (no agent references), labelled with `year`."""
+
+        return ForestSnapshot(
+            year=year,
+            trees=tuple(
+                TreeSnapshot(
+                    species=tree.species_config.species_name,
+                    age=tree.age,
+                    height_class=tree.height_class,
+                    x=tree.x,
+                    y=tree.y,
+                )
+                for tree in self._trees.values()
+            ),
+        )
 
     """ === Moore Neighbourhood and Shade Methods === """
     def neighbours(self, cell: Cell) -> tuple[Cell, ...]:
